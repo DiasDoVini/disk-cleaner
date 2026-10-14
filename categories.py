@@ -31,12 +31,17 @@ LABELS = {
     "sistema": "Sistema/Biblioteca", "temporario": "Temporário", "log": "Log", "outros": "Outros",
 }
 
-# Quanto cada categoria costuma encolher ao compactar (tamanho final / original)
+# Quanto cada categoria encolhe no pacote do executor (tamanho final / original).
+# Categorias com razão 1.0 são só armazenadas (já são comprimidas ou comprimir não compensa o tempo).
 COMPRESSION_RATIO = {
-    "video": 0.99, "audio": 0.9, "imagem": 0.95, "compactado": 1.0, "modelo_ia": 0.93, "instalador": 0.85,
-    "documento": 0.6, "codigo": 0.25, "modelo3d": 0.6, "jogo": 0.9, "sistema": 0.5, "temporario": 0.5,
-    "log": 0.15, "outros": 0.7,
+    "video": 1.0, "audio": 1.0, "imagem": 1.0, "compactado": 1.0, "modelo_ia": 1.0, "instalador": 1.0,
+    "jogo": 1.0, "outros": 1.0,
+    "documento": 0.6, "codigo": 0.25, "modelo3d": 0.6, "sistema": 0.5, "temporario": 0.5, "log": 0.15,
 }
+
+
+def should_deflate(category):
+    return COMPRESSION_RATIO.get(category or "outros", 1.0) < 0.9
 
 
 def category_of(ext, name=""):

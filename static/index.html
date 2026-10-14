@@ -19,6 +19,7 @@
     <button data-tab="suggest">Sugestões</button>
     <button data-tab="plan">Plano D:</button>
     <button data-tab="projection">Projeção</button>
+    <button data-tab="execution">Execução</button>
   </nav>
   <div class="scanbox">
     <span id="scanStatus" class="muted"></span>
@@ -136,6 +137,27 @@
     </div>
     <div class="panel"><div class="panel-head"><h2>Maiores exclusões no C: (marcadas Excluir)</h2></div>
       <table class="list" id="projDeletes"></table></div>
+  </section>
+
+  <!-- EXECUÇÃO -->
+  <section id="tab-execution" class="tab">
+    <div class="panel">
+      <div class="panel-head"><h2>Executor do plano</h2>
+        <div class="toolbar" style="margin:0">
+          <button id="execSim">Simular (não altera nada)</button>
+          <button id="execLaunch" class="primary">Abrir executor (administrador)</button>
+        </div></div>
+      <p class="muted" style="margin:0">O executor abre numa janela de terminal com permissão de administrador (o Windows vai pedir confirmação).
+        Cada etapa mostra o que vai fazer e só age depois que você digita a confirmação lá. Ele pode ser fechado e reaberto:
+        as etapas continuam de onde pararam. Esta aba acompanha o progresso.</p>
+    </div>
+    <div id="execPlan" class="cards"></div>
+    <div class="grid2">
+      <div class="panel"><div class="panel-head"><h2>Etapas</h2></div><div id="execPhases"></div></div>
+      <div class="panel"><div class="panel-head"><h2>Progresso</h2></div><div id="execProgress"></div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><h2>Registro</h2><span class="muted">data/executor.log</span></div>
+      <pre id="execLog" class="logbox"></pre></div>
   </section>
 </main>
 

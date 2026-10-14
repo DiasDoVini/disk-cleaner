@@ -475,6 +475,44 @@ def api_set_marks(body):
     return {"ok": True, "count": len(paths)}
 
 
+EXEC_STATE = os.path.join(DATA, "executor-state.json")
+EXEC_LOG = os.path.join(DATA, "executor.log")
+
+
+def api_executor(_q):
+    st = None
+    if os.path.exists(EXEC_STATE):
+        for _ in range(3):  # o executor substitui o arquivo atomicamente; tenta de novo se pegar no meio
+            try:
+                with open(EXEC_STATE, encoding="utf-8") as f:
+                    st = json.load(f)
+                break
+            except (OSError, ValueError):
+                time.sleep(0.1)
+    lines = []
+    if os.path.exists(EXEC_LOG):
+        with open(EXEC_LOG, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-120:]
+    if st and st.get("plan"):  # o plano congelado é grande; a tela só precisa do resumo
+        p = st["plan"]
+        st["plan"] = {k: p[k] for k in ("frozen_at", "keep_total", "estimate", "lost_total") if k in p}
+        st["plan"]["deletes_total"] = sum(d["size"] for d in p.get("deletes", []))
+        st["plan"]["keep"] = [{"path": k["path"], "size": k["size"]} for k in p.get("keep", [])]
+    return {"state": st, "log": [l.rstrip("\n") for l in lines], "now": time.time()}
+
+
+def api_executor_launch(body):
+    import ctypes
+    script = os.path.join(HERE, "executor.py")
+    sim = bool(body.get("simular"))
+    params = f'"{script}"' + (" --simular" if sim else "")
+    # "runas" mostra o UAC; a simulação não precisa de administrador
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "open" if sim else "runas", sys.executable, params, HERE, 1)
+    if rc <= 32:
+        return {"error": "O executor não foi aberto (permissão de administrador negada?)"}
+    return {"ok": True}
+
+
 def api_reveal(body):
     path = body.get("path", "")
     if os.path.exists(path):
@@ -485,8 +523,9 @@ def api_reveal(body):
 
 GET_ROUTES = {"/api/status": api_status, "/api/children": api_children, "/api/files": api_files,
               "/api/categories": api_categories, "/api/suggestions": api_suggestions, "/api/marks": api_marks,
-              "/api/plan": api_plan, "/api/projection": api_projection}
-POST_ROUTES = {"/api/scan": api_scan, "/api/marks": api_set_marks, "/api/export": api_export, "/api/reveal": api_reveal}
+              "/api/plan": api_plan, "/api/projection": api_projection, "/api/executor": api_executor}
+POST_ROUTES = {"/api/scan": api_scan, "/api/marks": api_set_marks, "/api/export": api_export, "/api/reveal": api_reveal,
+               "/api/executor/launch": api_executor_launch}
 
 
 class Handler(BaseHTTPRequestHandler):

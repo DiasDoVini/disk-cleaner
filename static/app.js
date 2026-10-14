@@ -157,7 +157,7 @@ function showTab(name) {
 $$(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 
 function refreshCurrent() {
-  const f = { overview: loadOverview, explore: () => loadExplore(exploreLoc), files: loadFiles, suggest: loadSuggest, plan: loadPlan, projection: loadProjection }[currentTab];
+  const f = { overview: loadOverview, explore: () => loadExplore(exploreLoc), files: loadFiles, suggest: loadSuggest, plan: loadPlan, projection: loadProjection, execution: loadExecution }[currentTab];
   f && f().catch((e) => toast("Erro: " + e.message));
 }
 
@@ -401,6 +401,78 @@ async function loadProjection() {
     empty: "Nenhum item do C: marcado como Excluir." });
 }
 $("#projMargin").onchange = () => loadProjection().catch((e) => toast(e.message));
+
+// ------------------------------------------------------------ execução
+const EXEC_PHASES = [
+  ["preparar", "Congelar o plano e conferir pré-requisitos"],
+  ["limpar_c", "Excluir do C: os itens marcados Excluir"],
+  ["compactar", "Compactar para o C: o que será mantido do D:"],
+  ["verificar", "Verificar a integridade dos pacotes"],
+  ["formatar", "Formatar o D: (NTFS) e verificar o volume"],
+  ["restaurar", "Restaurar os pacotes no D: e conferir"],
+  ["finalizar", "Remover os pacotes do C: (opcional)"],
+];
+const STATUS_LABEL = { pendente: "Pendente", executando: "Executando", concluida: "Concluída", aceita: "Concluída (com ressalvas)",
+  erro: "Erro", interrompida: "Interrompida" };
+let execTimer = null;
+
+async function loadExecution() {
+  const r = await api("/api/executor");
+  const st = r.state || { phases: {} };
+  const plan = st.plan;
+  $("#execPlan").innerHTML = plan ? `
+    <div class="card"><div class="muted">Plano congelado em</div><div class="big">${fmtDateTime(plan.frozen_at)}</div></div>
+    <div class="card"><div class="muted">Excluir do C:</div><div class="big">${fmtBytes(plan.deletes_total)}</div></div>
+    <div class="card"><div class="muted">Manter do D:</div><div class="big">${fmtBytes(plan.keep_total)}</div><div class="muted">${plan.keep.length} pacotes</div></div>
+    <div class="card"><div class="muted">Será perdido no D:</div><div class="big">${fmtBytes(plan.lost_total)}</div></div>`
+    : `<div class="card"><div class="muted">Nenhum plano congelado ainda.</div><div>Abra o executor e rode a etapa <b>1 · preparar</b>: ela usa as marcações atuais do app.</div></div>`;
+
+  $("#execPhases").innerHTML = EXEC_PHASES.map(([id, title], i) => {
+    const ph = (st.phases || {})[id] || { status: "pendente" };
+    const when = ph.finished ? `terminou ${fmtDateTime(ph.finished)}` : ph.started ? `começou ${fmtDateTime(ph.started)}` : "";
+    return `<div class="phase ${ph.status}"><div class="n">${i + 1}</div>
+      <div>${esc(title)}<small>${esc(ph.message || when)}</small></div>
+      <span class="tag ${ph.status}">${STATUS_LABEL[ph.status] || ph.status}</span></div>`;
+  }).join("");
+
+  const p = st.progress;
+  const stale = st.updated && r.now - st.updated > 20;
+  if (p) {
+    const pct = p.total ? Math.min(100, (100 * p.done) / p.total) : 0;
+    const elapsed = r.now - p.started;
+    const speed = elapsed > 0 ? p.done / elapsed : 0;
+    const eta = speed > 0 ? (p.total - p.done) / speed : 0;
+    const hms = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ` : "") + `${Math.floor((s % 3600) / 60)} min`;
+    $("#execProgress").innerHTML = `
+      <div><b>${esc((EXEC_PHASES.find((x) => x[0] === p.phase) || [, p.phase])[1])}</b>${stale ? " <span class='tag erro'>sem atualização há mais de 20 s</span>" : ""}</div>
+      <div class="bigbar"><div style="width:${pct}%"></div></div>
+      <dl class="kv">
+        <dt>Andamento</dt><dd>${pct.toFixed(1).replace(".", ",")}% · ${fmtBytes(p.done)} de ${fmtBytes(p.total)}</dd>
+        <dt>Arquivos</dt><dd>${fmtNum(p.files)}</dd>
+        <dt>Velocidade</dt><dd>${fmtBytes(speed)}/s</dd>
+        <dt>Tempo restante</dt><dd>${speed > 0 ? "≈ " + hms(eta) : "—"}</dd>
+        <dt>Erros</dt><dd>${fmtNum(p.errors)}</dd>
+        <dt>Atual</dt><dd title="${esc(p.current)}">${esc(p.current)}</dd>
+      </dl>`;
+  } else {
+    $("#execProgress").innerHTML = `<div class="empty">Nenhuma etapa em andamento.</div>`;
+  }
+  const box = $("#execLog");
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.textContent = r.log.length ? r.log.join("\n") : "(vazio)";
+  if (atBottom) box.scrollTop = box.scrollHeight;
+
+  clearTimeout(execTimer);
+  if (currentTab === "execution") execTimer = setTimeout(() => loadExecution().catch(() => {}), 2000);
+}
+async function launchExecutor(simular) {
+  try {
+    await api("/api/executor/launch", { simular });
+    toast(simular ? "Simulação aberta numa janela de terminal" : "Confirme o pedido de administrador do Windows");
+  } catch (e) { toast(e.message); }
+}
+$("#execLaunch").onclick = () => launchExecutor(false);
+$("#execSim").onclick = () => launchExecutor(true);
 
 // ------------------------------------------------------------ início
 loadOverview().catch((e) => toast("Erro: " + e.message));

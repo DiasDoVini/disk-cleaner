@@ -5,6 +5,7 @@ Uso:  py server.py   →  http://127.0.0.1:4567
 import json
 import mimetypes
 import os
+import queue
 import shutil
 import sqlite3
 import subprocess
@@ -30,14 +31,35 @@ os.makedirs(DATA, exist_ok=True)
 state = {"job": None, "suggestions": None, "suggestions_at": 0, "lock": threading.Lock()}
 _local = threading.local()
 
+# O servidor cria uma thread por requisição: as conexões vêm de um pool fixo e são
+# devolvidas no fim de cada requisição (o Python pode ser 32 bits, com ~2 GB de memória).
+POOL_SIZE = 4
+_pool = queue.Queue()
+connect(DB_PATH).close()
+for _ in range(POOL_SIZE):
+    _pool.put(connect(DB_PATH, cache_kb=32000))
+
+
+class using_db:
+    """Empresta uma conexão do pool para a thread atual (reentrante)."""
+
+    def __enter__(self):
+        self.owner = getattr(_local, "conn", None) is None
+        if self.owner:
+            _local.conn = _pool.get()
+        return _local.conn
+
+    def __exit__(self, *exc):
+        if self.owner:
+            _pool.put(_local.conn)
+            _local.conn = None
+
 
 def db():
-    if not hasattr(_local, "conn"):
-        _local.conn = connect(DB_PATH)
-    return _local.conn
-
-
-connect(DB_PATH).close()
+    conn = getattr(_local, "conn", None)
+    if conn is None:
+        raise RuntimeError("db() fora de using_db()")
+    return conn
 
 
 # ---------------------------------------------------------------- marcações
@@ -108,9 +130,10 @@ def drives_info():
 def warm_caches():
     """Pré-calcula categorias e sugestões (consultas lentas sobre milhões de linhas)."""
     try:
-        for key in ("", "C", "D"):
-            api_categories({"drive": key})
-        api_suggestions({})
+        with using_db():
+            for key in ("", "C", "D"):
+                api_categories({"drive": key})
+            api_suggestions({})
     except sqlite3.Error:
         pass  # banco ainda vazio
 
@@ -399,9 +422,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _safe(self, fn, arg):
         try:
-            self._json(fn(arg))
+            with using_db():
+                result = fn(arg)
         except Exception as e:  # noqa: BLE001 — o erro vai para a interface
-            self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+            result, code = {"error": f"{type(e).__name__}: {e}"}, 500
+        else:
+            code = 200
+        try:
+            self._json(result, code)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass  # a página foi fechada/recarregada antes da resposta
 
     def do_GET(self):
         u = urlparse(self.path)

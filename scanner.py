@@ -60,11 +60,11 @@ CREATE INDEX IF NOT EXISTS ix_ext ON entries(ext);
 """
 
 
-def connect(db_path):
+def connect(db_path, cache_kb=200000):
     conn = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA cache_size=-200000")
+    conn.execute(f"PRAGMA cache_size=-{int(cache_kb)}")
     conn.executescript(SCHEMA)
     return conn
 

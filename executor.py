@@ -626,6 +626,88 @@ def verify_archive(zpath, manifest, st=None):
     return errors
 
 
+def _error_path(err):
+    return err.split(": ", 1)[0]  # "D:\pasta\arquivo.ext: mensagem" (o ":" de "D:\" não é seguido de espaço)
+
+
+def _copy_whole(path, dst, chunk):
+    """Copia path inteiro para dst; devolve o tamanho copiado ou levanta OSError."""
+    size = os.stat(lp(path)).st_size
+    done = 0
+    with open(lp(path), "rb") as src, open(lp(dst), "wb") as out:
+        while True:
+            buf = src.read(chunk)
+            if not buf:
+                break
+            out.write(buf)
+            done += len(buf)
+    if done != size:
+        raise OSError(f"leu {done} de {size} bytes")
+    return size
+
+
+def retry_unreadable(st, arcs):
+    """Tenta ler de novo os arquivos que falharam na compactação.
+
+    Os que agora leem inteiros vão para <pacote>.recuperados.zip, que a restauração extrai por cima
+    da versão incompleta. Devolve a lista de arquivos que continuam ilegíveis.
+    """
+    still_failed = []
+    tmp = os.path.join(BACKUP_DIR, "_recuperando.tmp")
+    for k, a in arcs:
+        with open(a["archive"] + ".manifest.json", encoding="utf-8") as f:
+            m = json.load(f)
+        paths = []
+        for e in m["errors"]:
+            p = _error_path(e)
+            try:
+                if os.path.isfile(lp(p)):
+                    paths.append(p)
+            except OSError:
+                still_failed.append(p)
+        if not paths:
+            continue
+        rec_zip = a["archive"][:-4] + ".recuperados.zip"
+        rec = {"source": k["path"], "archive": os.path.basename(rec_zip), "created": now(), "entries": [], "errors": []}
+        with zipfile.ZipFile(lp(rec_zip), "w", allowZip64=True) as zf:
+            for p in paths:
+                log(f"  tentando ler de novo: {p}")
+                ok = False
+                for chunk in (CHUNK, 1024 * 1024, 64 * 1024):  # blocos menores contornam alguns erros de leitura
+                    try:
+                        size = _copy_whole(p, tmp, chunk)
+                        mtime = os.stat(lp(p)).st_mtime
+                        zi = zipfile.ZipInfo(p[len(TARGET_ROOT):].replace("\\", "/"), date_time=zip_date(mtime))
+                        zi.compress_type = zipfile.ZIP_STORED
+                        with open(lp(tmp), "rb") as src, zf.open(zi, "w", force_zip64=True) as dst:
+                            shutil.copyfileobj(src, dst, CHUNK)
+                        rec["entries"].append([zi.filename, size, mtime])
+                        ok = True
+                        break
+                    except OSError as e:
+                        last = e
+                        time.sleep(1)
+                if ok:
+                    log(f"    ✓ recuperado ({fmt(size)})")
+                else:
+                    log(f"    ✗ continua ilegível: {last}")
+                    rec["errors"].append(f"{p}: {last}")
+                    still_failed.append(p)
+        if os.path.exists(lp(tmp)):
+            os.remove(lp(tmp))
+        with open(rec_zip + ".manifest.json", "w", encoding="utf-8") as f:
+            json.dump(rec, f, ensure_ascii=False)
+        problems = verify_archive(rec_zip, rec)
+        if problems:
+            log(f"  ✗ pacote de recuperados com problema: {problems[0]}")
+            still_failed += [TARGET_ROOT + e[0].replace("/", "\\") for e in rec["entries"]]
+            a.pop("recovery", None)
+        else:
+            a["recovery"] = {"archive": rec_zip, "recovered": len(rec["entries"]), "failed": len(rec["errors"])}
+        st.save()
+    return still_failed
+
+
 def phase_verificar(st, sim):
     plan = st.data["plan"]
     if sim:
@@ -656,12 +738,20 @@ def phase_verificar(st, sim):
         log(f"Verificação falhou: {problems} problema(s) nos pacotes. NÃO formate o D:. Refaça a compactação.")
         return False
     if read_errors:
-        print(f"\n⚠ Os pacotes estão íntegros, mas {read_errors} arquivo(s) do D: não puderam ser lidos (NTFS corrompido).")
-        print("  A lista está nos arquivos .manifest.json em " + BACKUP_DIR)
-        if not confirm_word("ACEITO", "Esses arquivos serão perdidos na formatação."):
-            st.set_phase("verificar", "erro", f"{read_errors} arquivo(s) ilegíveis — aguardando aceite")
+        log(f"{read_errors} arquivo(s) não puderam ser lidos na compactação; tentando ler de novo…")
+        failed = retry_unreadable(st, arcs)
+        if not failed:
+            log("Todos os arquivos que tinham falhado foram recuperados.")
+            return True
+        print(f"\n⚠ Os pacotes estão íntegros, mas {len(failed)} arquivo(s) do D: continuam ilegíveis (NTFS corrompido):")
+        for p in failed:
+            print(f"   - {p}")
+        print("  Dica: antes de aceitar, tente copiar esses arquivos manualmente (Explorer) para outro disco.")
+        if not confirm_word("ACEITO", "Esses arquivos serão perdidos (ou ficarão incompletos) após a formatação."):
+            st.set_phase("verificar", "erro", f"{len(failed)} arquivo(s) ilegíveis — aguardando aceite")
             return None
-        st.set_phase("verificar", "aceita", f"Pacotes íntegros; {read_errors} arquivo(s) ilegíveis aceitos como perda")
+        st.data["unreadable_accepted"] = failed
+        st.set_phase("verificar", "aceita", f"Pacotes íntegros; {len(failed)} arquivo(s) ilegíveis aceitos como perda")
         return None
     log("Todos os pacotes foram verificados com sucesso.")
     return True
@@ -750,10 +840,12 @@ def restore_archive(zpath, root, st=None, manifest=None):
     return errors
 
 
-def check_restored(manifest, root):
+def check_restored(manifest, root, skip=()):
     errors = []
     for e in manifest["entries"]:
         a, size = e[0], e[1]
+        if a in skip:  # substituído pela versão completa do pacote de recuperados
+            continue
         p = os.path.join(root, *a.split("/"))
         try:
             if os.path.getsize(lp(p)) != size:
@@ -787,7 +879,16 @@ def phase_restaurar(st, sim):
         with open(a["archive"] + ".manifest.json", encoding="utf-8") as f:
             m = json.load(f)
         errs = restore_archive(a["archive"], TARGET_ROOT, st, m)
-        errs += check_restored(m, TARGET_ROOT)
+        recovered = set()
+        rec = a.get("recovery")
+        if rec and os.path.exists(lp(rec["archive"])):
+            with open(rec["archive"] + ".manifest.json", encoding="utf-8") as f:
+                rm = json.load(f)
+            log(f"  aplicando {rec['recovered']} arquivo(s) recuperados por cima das versões incompletas…")
+            errs += restore_archive(rec["archive"], TARGET_ROOT, st, rm)
+            errs += check_restored(rm, TARGET_ROOT)
+            recovered = {e[0] for e in rm["entries"]}
+        errs += check_restored(m, TARGET_ROOT, skip=recovered)
         a["restored"] = not errs
         a["restore_errors"] = errs[:200]
         st.save()

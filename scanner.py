@@ -5,6 +5,7 @@ consumida por uma única thread escritora (o SQLite aceita um escritor por vez).
 """
 import os
 import queue
+import shutil
 import sqlite3
 import sys
 import threading
@@ -46,7 +47,8 @@ CREATE TABLE IF NOT EXISTS marks (
 CREATE TABLE IF NOT EXISTS scans (
     drive TEXT PRIMARY KEY,
     started REAL, finished REAL,
-    files INTEGER, dirs INTEGER, bytes INTEGER, errors INTEGER
+    files INTEGER, dirs INTEGER, bytes INTEGER, errors INTEGER,
+    used_at_scan INTEGER
 );
 CREATE TABLE IF NOT EXISTS scan_errors (drive TEXT, path TEXT, message TEXT);
 """
@@ -66,6 +68,9 @@ def connect(db_path, cache_kb=200000):
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute(f"PRAGMA cache_size=-{int(cache_kb)}")
     conn.executescript(SCHEMA)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(scans)")]
+    if "used_at_scan" not in cols:  # bancos criados antes desta coluna
+        conn.execute("ALTER TABLE scans ADD COLUMN used_at_scan INTEGER")
     return conn
 
 
@@ -121,7 +126,7 @@ class ScanJob:
             elif kind == "errors":
                 conn.executemany("INSERT INTO scan_errors VALUES (?,?,?)", payload)
             elif kind == "scan":
-                conn.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?,?,?,?,?)", payload)
+                conn.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?,?,?,?,?,?)", payload)
             conn.commit()
         self.phase = "indexando"
         conn.executescript(INDEXES)
@@ -216,7 +221,11 @@ class ScanJob:
         p["status"] = "concluido"
         p["finished"] = time.time()
         p["current"] = ""
-        self.rows.put(("scan", (drive, p["started"], p["finished"], p["files"], p["dirs"], p["bytes"], p["errors"])))
+        try:
+            used = shutil.disk_usage(root).used
+        except OSError:
+            used = None
+        self.rows.put(("scan", (drive, p["started"], p["finished"], p["files"], p["dirs"], p["bytes"], p["errors"], used)))
 
     def snapshot(self):
         return {"phase": self.phase if not self.done else "concluido", "drives": self.progress}

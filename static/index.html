@@ -18,6 +18,7 @@
     <button data-tab="files">Arquivos</button>
     <button data-tab="suggest">Sugestões</button>
     <button data-tab="plan">Plano D:</button>
+    <button data-tab="projection">Projeção</button>
   </nav>
   <div class="scanbox">
     <span id="scanStatus" class="muted"></span>
@@ -112,6 +113,29 @@
       <div class="panel-head"><h2>Será PERDIDO na formatação (sem marca Manter)</h2></div>
       <table class="list" id="planLost"></table>
     </div>
+  </section>
+
+  <!-- PROJEÇÃO -->
+  <section id="tab-projection" class="tab">
+    <div id="projVerdict"></div>
+    <div id="projDrift"></div>
+    <div class="panel">
+      <div class="panel-head"><h2>Espaço em cada fase</h2>
+        <label class="muted">Margem de segurança no C:
+          <input id="projMargin" type="number" min="0" step="5" value="20" style="width:70px"> GB</label></div>
+      <div class="legend">
+        <span><i class="sw used"></i>Ocupado</span><span><i class="sw archive"></i>Pacote compactado do D:</span>
+        <span><i class="sw restored"></i>Dados restaurados</span><span><i class="sw freed"></i>Liberado pelas exclusões</span>
+        <span><i class="sw free"></i>Livre</span><span><i class="sw margin"></i>Margem de segurança</span>
+      </div>
+      <div id="projBars"></div>
+    </div>
+    <div class="grid2">
+      <div class="panel"><div class="panel-head"><h2>Contas do C:</h2></div><table class="list calc" id="projCalcC"></table></div>
+      <div class="panel"><div class="panel-head"><h2>Contas do D:</h2></div><table class="list calc" id="projCalcD"></table></div>
+    </div>
+    <div class="panel"><div class="panel-head"><h2>Maiores exclusões no C: (marcadas Excluir)</h2></div>
+      <table class="list" id="projDeletes"></table></div>
   </section>
 </main>
 

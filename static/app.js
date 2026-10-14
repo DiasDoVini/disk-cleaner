@@ -157,7 +157,7 @@ function showTab(name) {
 $$(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 
 function refreshCurrent() {
-  const f = { overview: loadOverview, explore: () => loadExplore(exploreLoc), files: loadFiles, suggest: loadSuggest, plan: loadPlan }[currentTab];
+  const f = { overview: loadOverview, explore: () => loadExplore(exploreLoc), files: loadFiles, suggest: loadSuggest, plan: loadPlan, projection: loadProjection }[currentTab];
   f && f().catch((e) => toast("Erro: " + e.message));
 }
 
@@ -319,6 +319,88 @@ async function loadPlan() {
 $("#exportPlan").onclick = async () => {
   try { const r = await api("/api/export", {}); toast("Plano salvo em " + r.file); } catch (e) { toast(e.message); }
 };
+
+// ------------------------------------------------------------ projeção
+function stackBar(total, segs, margin) {
+  // segs: [{cls, size}] — o que passar do total vira a faixa vermelha "over"
+  let acc = 0, html = "";
+  for (const s of segs) {
+    const size = Math.max(0, s.size);
+    const room = Math.max(0, total - acc);
+    const shown = Math.min(size, room);
+    if (shown > 0) html += `<div class="${s.cls}" style="width:${(100 * shown) / total}%" title="${esc(s.title || "")}: ${fmtBytes(size)}"></div>`;
+    acc += size;
+  }
+  if (acc > total) {
+    // excedente: o que cabe é comprimido à esquerda e a faixa vermelha mostra a proporção que falta
+    const overPct = Math.min(40, (100 * (acc - total)) / total);
+    html = `<div style="display:flex;width:${100 - overPct}%">${html}</div><div class="over" style="width:${overPct}%" title="Falta ${fmtBytes(acc - total)}"></div>`;
+  }
+  const mw = margin ? `<div class="marginline" style="right:0;width:${(100 * margin) / total}%" title="Margem de segurança ${fmtBytes(margin)}"></div>` : "";
+  return `<div class="stackbar">${html}${mw}</div>`;
+}
+
+function stageRow(label, sub, bar, free, bad) {
+  return `<div class="stage"><div class="lbl">${label}<small>${sub}</small></div>${bar}
+    <div class="val ${bad ? "bad" : ""}">${free < 0 ? "faltam " + fmtBytes(-free) : fmtBytes(free) + " livres"}</div></div>`;
+}
+
+async function loadProjection() {
+  const marginGb = +$("#projMargin").value || 0;
+  const p = await api("/api/projection?" + qs({ margin_gb: marginGb }));
+  const C = p.C, D = p.D, m = p.margin;
+  const icon = { folgado: "✅", suficiente: "⚠️", insuficiente: "⛔" }[p.verdict];
+  const title = { folgado: "O plano é suficiente, com folga", suficiente: "O plano é suficiente, mas apertado", insuficiente: "O plano NÃO é suficiente" }[p.verdict];
+  const extra = p.verdict === "insuficiente"
+    ? `Faltam <b>${fmtBytes(p.missing)}</b> no C: (contando a margem). Marque mais coisas do C: como Excluir ou tire algo do Manter no D:.`
+    : p.verdict === "suficiente" ? `Se a compactação render menos que o estimado, podem faltar até <b>${fmtBytes(p.missing_worst)}</b>.` : "";
+  $("#projVerdict").innerHTML = `<div class="verdict ${p.verdict}"><div class="icon">${icon}</div><div>
+    <div class="t">${title}</div><div>${esc(p.message)} ${extra}</div>
+    <div class="muted">Pacote do D: ≈ ${fmtBytes(C.archive_estimate)} compactado (até ${fmtBytes(C.archive_max)} sem compressão) ·
+    exclusões no C: liberam ${fmtBytes(C.delete_total)}</div></div></div>`;
+
+  const drift = Object.entries(p.scan_drift).filter(([, v]) => Math.abs(v.delta) > 2 * 1024 ** 3);
+  $("#projDrift").innerHTML = drift.length ? `<div class="card warn" style="margin-bottom:12px">⚠ Os discos mudaram desde a varredura de ${fmtDateTime(drift[0][1].scanned_at)}:
+    ${drift.map(([d, v]) => `${d}: ${v.delta > 0 ? "+" : ""}${fmtBytes(v.delta)}${v.approx ? " (aprox.)" : ""}`).join(" · ")}.
+    Faça uma nova varredura antes de executar o plano para os números refletirem o estado atual.</div>` : "";
+
+  const cUsedAfterDel = C.used_now - C.delete_total;
+  $("#projBars").innerHTML = `
+    <div class="drivegroup"><h3>Unidade C: · ${fmtBytes(C.total)}</h3>
+      ${stageRow("Hoje", "estado atual", stackBar(C.total, [{ cls: "used", size: C.used_now, title: "Ocupado" }], m), C.free_now)}
+      ${stageRow("1 · Após exclusões", "itens marcados Excluir no C:", stackBar(C.total, [{ cls: "used", size: cUsedAfterDel, title: "Ocupado" }, { cls: "freed", size: C.delete_total, title: "Liberado" }], m), C.free_now + C.delete_total)}
+      ${stageRow("2 · Com o pacote do D:", "estimativa compactada", stackBar(C.total, [{ cls: "used", size: cUsedAfterDel, title: "Ocupado" }, { cls: "archive", size: C.archive_estimate, title: "Pacote compactado" }], m), C.free_phase1, C.free_phase1 < m)}
+      ${stageRow("2 · Pior caso", "sem nenhuma compressão", stackBar(C.total, [{ cls: "used", size: cUsedAfterDel, title: "Ocupado" }, { cls: "archive", size: C.archive_max, title: "Pacote sem compressão" }], m), C.free_phase1_worst, C.free_phase1_worst < m)}
+      ${stageRow("3 · Final", "D: restaurado, pacote removido", stackBar(C.total, [{ cls: "used", size: C.used_final, title: "Ocupado" }]), C.free_final)}
+    </div>
+    <div class="drivegroup"><h3>Unidade D: · ${fmtBytes(D.total)}</h3>
+      ${stageRow("Hoje", "NTFS corrompido", stackBar(D.total, [{ cls: "used", size: D.used_now, title: "Ocupado" }]), D.free_now)}
+      ${stageRow("2 · Formatado", "vazio, aguardando restauração", stackBar(D.total, []), D.total)}
+      ${stageRow("3 · Final", `${D.keep_count} itens restaurados`, stackBar(D.total, [{ cls: "restored", size: D.used_final, title: "Restaurado" }]), D.free_final)}
+    </div>`;
+
+  const row = (label, v, cls = "", sign = "") => `<tr class="${cls}"><td>${label}</td><td class="num ${sign}">${fmtBytes(v)}</td></tr>`;
+  $("#projCalcC").innerHTML = `<tbody>
+    ${row("Livre hoje", C.free_now)}
+    ${row("+ Exclusões marcadas no C:", C.delete_total, "", "pos")}
+    ${row("− Pacote compactado do D: (estimativa)", -C.archive_estimate, "", "neg")}
+    ${row("= Livre antes de formatar", C.free_phase1, "sum")}
+    ${row("− Margem de segurança", -m, "", "neg")}
+    ${row(C.free_phase1 - m >= 0 ? "= Sobra" : "= Falta", C.free_phase1 - m, "sum", C.free_phase1 - m >= 0 ? "pos" : "neg")}
+    ${row("Pior caso (sem compressão), livre antes de formatar", C.free_phase1_worst)}
+    ${row("Livre no final (pacote removido)", C.free_final)}</tbody>`;
+  $("#projCalcD").innerHTML = `<tbody>
+    ${row("Capacidade", D.total)}
+    ${row("Ocupado hoje", D.used_now)}
+    ${row("Marcado como Manter (será restaurado)", D.keep_total, "", "pos")}
+    ${row("Será perdido (sem marca Manter)", D.lost_total, "", "neg")}
+    ${row("= Ocupado no final", D.used_final, "sum")}
+    ${row("= Livre no final", D.free_final, "sum", "pos")}</tbody>`;
+  renderTable($("#projDeletes"), C.delete_items.map((i) => ({ ...i, mark: "delete", mark_inherited: false })), {
+    fullName: true, columns: ["name", "size", "bar", "count", "mark"],
+    empty: "Nenhum item do C: marcado como Excluir." });
+}
+$("#projMargin").onchange = () => loadProjection().catch((e) => toast(e.message));
 
 // ------------------------------------------------------------ início
 loadOverview().catch((e) => toast("Erro: " + e.message));

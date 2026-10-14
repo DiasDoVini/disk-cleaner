@@ -113,7 +113,8 @@ COLS = "id, path, name, ext, is_dir, size, file_count, mtime, drive, category, f
 
 def drives_info():
     out = []
-    scans = {d: (s, f, files, dirs, b, e) for d, s, f, files, dirs, b, e in db().execute("SELECT * FROM scans")}
+    scans = {r[0]: r[1:] for r in db().execute(
+        "SELECT drive, started, finished, files, dirs, bytes, errors, used_at_scan FROM scans")}
     for letter in ("C", "D"):
         try:
             u = shutil.disk_usage(letter + ":\\")
@@ -121,8 +122,9 @@ def drives_info():
         except OSError:
             info = {"drive": letter, "total": 0, "used": 0, "free": 0}
         if letter in scans:
-            s, f, files, dirs, b, e = scans[letter]
-            info["scan"] = {"started": s, "finished": f, "files": files, "dirs": dirs, "bytes": b, "errors": e}
+            s, f, files, dirs, b, e, used_at = scans[letter]
+            info["scan"] = {"started": s, "finished": f, "files": files, "dirs": dirs, "bytes": b, "errors": e,
+                            "used_at_scan": used_at}
         out.append(info)
     return out
 
@@ -362,6 +364,85 @@ def api_plan(q):
     return build_plan(q.get("drive", "D"))
 
 
+def _topmost_paths(paths):
+    out = []
+    for p in sorted(paths, key=str.lower):
+        if not any(p.lower().startswith(t.lower().rstrip("\\") + "\\") for t in out):
+            out.append(p)
+    return out
+
+
+def deletes_summary(drive):
+    """Quanto as marcas Excluir liberam numa unidade (descontando o que foi marcado Manter dentro delas)."""
+    conn = db()
+    marks = load_marks()
+    prefix = drive + ":\\"
+    tops = _topmost_paths([p for p, m in marks.items() if m == "delete" and p.upper().startswith(prefix)])
+    keeps = [p for p, m in marks.items() if m == "keep" and p.upper().startswith(prefix)]
+    items, total = [], 0
+    for p in tops:
+        e = conn.execute("SELECT size, file_count, is_dir FROM entries WHERE path = ?", (p,)).fetchone()
+        if not e:
+            continue
+        size, count = e[0], e[1]
+        inner = _topmost_paths([k for k in keeps if k.lower().startswith(p.lower().rstrip("\\") + "\\")])
+        for k in inner:
+            r = conn.execute("SELECT size, file_count FROM entries WHERE path = ?", (k,)).fetchone()
+            if r:
+                size -= r[0]
+                count -= r[1]
+        items.append({"path": p, "size": size, "count": count, "is_dir": bool(e[2]), "kept_inside": len(inner)})
+        total += size
+    items.sort(key=lambda x: x["size"], reverse=True)
+    return {"total": total, "items": items}
+
+
+def api_projection(q):
+    """Como fica o espaço de C: e D: em cada fase do plano."""
+    margin = int(float(q.get("margin_gb", 20)) * 1024 ** 3)
+    drives = {d["drive"]: d for d in drives_info()}
+    c, d = drives["C"], drives["D"]
+    plan = build_plan("D")
+    c_del = deletes_summary("C")
+    archive_est, archive_max = plan["estimate"], plan["total"]  # max = sem compressão nenhuma
+
+    # Fase 1: exclusões do C: aplicadas + pacote compactado do D: gravado no C:
+    c_free_1 = c["free"] + c_del["total"] - archive_est
+    c_free_1_worst = c["free"] + c_del["total"] - archive_max
+    # Fase 2: D: formatado e restaurado; pacote removido do C:
+    c_free_2 = c["free"] + c_del["total"]
+    d_used_2 = plan["total"]
+    d_free_2 = d["total"] - d_used_2
+
+    if c_free_1_worst >= margin:
+        verdict, msg = "folgado", "Cabe mesmo se a compactação não reduzir nada."
+    elif c_free_1 >= margin:
+        verdict, msg = "suficiente", "Cabe pela estimativa de compactação, mas sem folga para o pior caso."
+    else:
+        verdict, msg = "insuficiente", "O pacote compactado não cabe no C: com a margem de segurança."
+    scan_drift = {}
+    for letter, info in drives.items():
+        sc = info.get("scan") or {}
+        if sc:
+            # sem used_at_scan (varreduras antigas) compara com o total lido, que ignora pastas protegidas
+            base = sc.get("used_at_scan") or sc.get("bytes", 0)
+            scan_drift[letter] = {"scanned_at": sc.get("finished"), "used_now": info["used"],
+                                  "delta": info["used"] - base, "approx": not sc.get("used_at_scan")}
+    return {
+        "margin": margin, "verdict": verdict, "message": msg,
+        "missing": max(0, margin - c_free_1), "missing_worst": max(0, margin - c_free_1_worst),
+        "scan_drift": scan_drift,
+        "C": {"total": c["total"], "used_now": c["used"], "free_now": c["free"],
+              "delete_total": c_del["total"], "delete_items": c_del["items"][:15], "delete_count": len(c_del["items"]),
+              "archive_estimate": archive_est, "archive_max": archive_max,
+              "free_phase1": c_free_1, "free_phase1_worst": c_free_1_worst,
+              "used_phase1": c["total"] - c_free_1, "free_final": c_free_2, "used_final": c["total"] - c_free_2},
+        "D": {"total": d["total"], "used_now": d["used"], "free_now": d["free"], "keep_total": plan["total"],
+              "keep_count": len(plan["items"]), "lost_total": plan["lost_total"],
+              "used_final": d_used_2, "free_final": d_free_2},
+    }
+
+
 def api_export(_q):
     plan = build_plan("D")
     out = os.path.join(DATA, "plano-D.json")
@@ -404,7 +485,7 @@ def api_reveal(body):
 
 GET_ROUTES = {"/api/status": api_status, "/api/children": api_children, "/api/files": api_files,
               "/api/categories": api_categories, "/api/suggestions": api_suggestions, "/api/marks": api_marks,
-              "/api/plan": api_plan}
+              "/api/plan": api_plan, "/api/projection": api_projection}
 POST_ROUTES = {"/api/scan": api_scan, "/api/marks": api_set_marks, "/api/export": api_export, "/api/reveal": api_reveal}
 
 

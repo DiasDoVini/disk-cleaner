@@ -90,10 +90,18 @@ def ask(prompt):
         return ""
 
 
+def _norm(text):
+    return " ".join(text.upper().replace(":", "").split())
+
+
 def confirm_word(word, what):
     print()
     print(what)
-    return ask(f'Digite {word} para confirmar (Enter cancela): ') == word
+    typed = ask(f'Digite {word} para confirmar (Enter cancela): ')
+    if _norm(typed) == _norm(word):  # tolera minúsculas, espaços extras e "D:" com dois-pontos
+        return True
+    log(f"Cancelado: a confirmação não conferiu (esperado '{word}', digitado '{typed}').")
+    return False
 
 
 def is_admin():
@@ -782,18 +790,56 @@ def phase_formatar(st, sim):
     if not ensure_no_processes_on(TARGET, sim, "o volume precisa estar livre para formatar"):
         return False
     if sim:
-        print(f"(simulação: executaria Format-Volume -DriveLetter {TARGET} -FileSystem NTFS)")
+        print(f"(simulação: executaria Format-Volume -DriveLetter {TARGET} -FileSystem NTFS; plano B: diskpart)")
         return True
+
+    # Última chance para os arquivos que falharam na compactação (o D: ainda está intacto)
+    if not st.data.get("retried_before_format"):
+        arcs = [(k, st.data["archives"][k["path"]]) for k in plan["keep"]]
+        pending = 0
+        for _, a in arcs:
+            with open(a["archive"] + ".manifest.json", encoding="utf-8") as f:
+                pending += len(json.load(f)["errors"])
+        if pending and not any(a.get("recovery") for _, a in arcs):
+            log(f"Antes de formatar: tentando ler de novo os {pending} arquivo(s) que falharam na compactação…")
+            failed = retry_unreadable(st, arcs)
+            log(f"Recuperados: {pending - len(failed)} · continuam ilegíveis: {len(failed)}")
+            st.data["unreadable_accepted"] = failed
+        st.data["retried_before_format"] = True
+        st.save()
+
     if not confirm_word(f"FORMATAR {TARGET}", f"TUDO no {TARGET}: será apagado. Os pacotes ficam em {BACKUP_DIR}."):
         return False
     log(f"Formatando {TARGET}: (NTFS, rótulo '{FORMAT_LABEL}')…")
     rc, out, err = powershell(f"Format-Volume -DriveLetter {TARGET} -FileSystem NTFS -NewFileSystemLabel '{FORMAT_LABEL}' "
                               "-Force -Confirm:$false | Out-Null; 'ok'")
     if rc != 0:
-        log(f"✗ Format-Volume falhou: {err or out}")
+        log(f"  Format-Volume falhou: {err or out}")
+        log("  Tentando pelo diskpart (com desmontagem forçada)…")
+        script = os.path.join(DATA, "diskpart-format.txt")
+        with open(script, "w", encoding="ascii") as f:
+            f.write(f"select volume {TARGET}\nformat fs=ntfs label=\"{FORMAT_LABEL}\" quick override\nexit\n")
+        diskpart = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Sysnative", "diskpart.exe")
+        if not os.path.exists(diskpart):
+            diskpart = "diskpart"
+        r = subprocess.run([diskpart, "/s", script], capture_output=True)
+        dp_out = r.stdout.decode("cp850", "replace").strip()
+        log("  diskpart: " + " | ".join(line.strip() for line in dp_out.splitlines() if line.strip())[-600:])
+    # confere o resultado de verdade, independente do que a ferramenta disse
+    time.sleep(2)
+    rc, out, err = powershell(f"$v = Get-Volume -DriveLetter {TARGET}; \"$($v.FileSystem)`t$($v.FileSystemLabel)`t"
+                              f"$($v.HealthStatus)`t$($v.Size - $v.SizeRemaining)\"")
+    if rc != 0:
+        log(f"✗ Não consegui ler o volume depois de formatar: {err}")
         return False
-    rc, out, err = powershell(f"(Repair-Volume -DriveLetter {TARGET} -Scan).ToString() + \"`t\" + (Get-Volume -DriveLetter {TARGET}).HealthStatus")
-    log(f"Formatado. Verificação do volume: {out or err}")
+    fs, new_label, health, used = out.split("\t")
+    old_left = os.path.exists(lp(TARGET_ROOT + "AssetForge")) or os.path.exists(lp(TARGET_ROOT + "Imagens"))
+    if old_left or new_label != FORMAT_LABEL:
+        log(f"✗ O {TARGET}: NÃO foi formatado (rótulo '{new_label}', pastas antigas ainda presentes: {old_left}). "
+            "Feche programas/janelas do Explorer abertos no D: e tente de novo, ou reinicie o PC antes.")
+        return False
+    rc, scan, err = powershell(f"(Repair-Volume -DriveLetter {TARGET} -Scan).ToString()")
+    log(f"Formatado: {fs}, rótulo '{new_label}', saúde {health}, em uso {fmt(int(used or 0))} · verificação: {scan or err}")
     return True
 
 

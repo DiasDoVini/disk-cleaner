@@ -210,7 +210,16 @@ class State:
         tmp = STATE_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, STATE_PATH)
+        # o app lê este arquivo a cada 2 s; enquanto ele está aberto o Windows recusa a troca (WinError 5)
+        for attempt in range(40):
+            try:
+                os.replace(tmp, STATE_PATH)
+                return
+            except PermissionError:
+                time.sleep(0.05)
+        if force:
+            os.replace(tmp, STATE_PATH)  # estado importante: deixa o erro aparecer
+        # atualização de progresso: perder uma não faz diferença; não interrompe a etapa
 
     def phase(self, pid):
         return self.data["phases"][pid]

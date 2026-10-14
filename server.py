@@ -484,8 +484,9 @@ def api_executor(_q):
     if os.path.exists(EXEC_STATE):
         for _ in range(3):  # o executor substitui o arquivo atomicamente; tenta de novo se pegar no meio
             try:
-                with open(EXEC_STATE, encoding="utf-8") as f:
-                    st = json.load(f)
+                with open(EXEC_STATE, "rb") as f:  # lê tudo de uma vez e fecha logo (o executor não consegue
+                    raw = f.read()                 # substituir o arquivo enquanto ele está aberto)
+                st = json.loads(raw.decode("utf-8"))
                 break
             except (OSError, ValueError):
                 time.sleep(0.1)

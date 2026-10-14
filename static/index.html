@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Disk Cleaner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm3 1v4h10V6zm0 7v1.5h4V13zm8.5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>
+    <span>Disk Cleaner</span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button data-tab="overview" class="active">Visão geral</button>
+    <button data-tab="explore">Explorar</button>
+    <button data-tab="files">Arquivos</button>
+    <button data-tab="suggest">Sugestões</button>
+    <button data-tab="plan">Plano D:</button>
+  </nav>
+  <div class="scanbox">
+    <span id="scanStatus" class="muted"></span>
+    <button id="scanBtn" class="primary">Varrer C: e D:</button>
+  </div>
+</header>
+
+<main>
+  <!-- VISÃO GERAL -->
+  <section id="tab-overview" class="tab active">
+    <div id="driveCards" class="cards"></div>
+    <div id="scanProgress"></div>
+    <div class="grid2">
+      <div class="panel">
+        <div class="panel-head"><h2>Por categoria</h2>
+          <select id="catDrive"><option value="">C: + D:</option><option value="C">C:</option><option value="D">D:</option></select>
+        </div>
+        <div id="catList"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Maiores pastas</h2>
+          <select id="topDrive"><option value="C">C:</option><option value="D" selected>D:</option></select>
+        </div>
+        <div id="topDirs"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Como usar</h2>
+      <ol class="howto">
+        <li><b>Varra</b> as duas unidades (botão no topo). Leva alguns minutos.</li>
+        <li>Em <b>Sugestões</b>, revise o que pode ser excluído e o que deve ser mantido.</li>
+        <li>Em <b>Explorar</b>/<b>Arquivos</b>, marque <span class="tag keep">Manter</span> ou <span class="tag delete">Excluir</span>. A marca de uma pasta vale para tudo dentro dela (uma marca mais específica tem prioridade).</li>
+        <li>No <b>Plano D:</b>, confira que tudo que importa está como Manter e clique em <b>Exportar plano</b>. Nada é apagado por este app.</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- EXPLORAR -->
+  <section id="tab-explore" class="tab">
+    <div class="toolbar">
+      <div id="crumbs" class="crumbs"></div>
+      <div class="spacer"></div>
+      <button data-goto="C:\">C:</button><button data-goto="D:\">D:</button>
+    </div>
+    <div id="nodeHead" class="nodehead"></div>
+    <div class="bulkbar" id="exploreBulk"></div>
+    <table class="list" id="exploreTable"></table>
+  </section>
+
+  <!-- ARQUIVOS -->
+  <section id="tab-files" class="tab">
+    <form id="filters" class="filters">
+      <label>Unidade <select name="drive"><option value="">Todas</option><option>C</option><option>D</option></select></label>
+      <label>Tipo <select name="kind"><option value="files">Arquivos</option><option value="dirs">Pastas</option><option value="all">Ambos</option></select></label>
+      <label class="grow">Busca no caminho <input name="q" placeholder="ex.: Projetos .mp4"></label>
+      <label>Categoria <select name="category" id="catSelect"><option value="">Todas</option></select></label>
+      <label>Extensões <input name="ext" placeholder="mp4, zip" size="8"></label>
+      <label>Mín. MB <input name="min_size" type="number" min="0" step="any" size="6"></label>
+      <label>Máx. MB <input name="max_size" type="number" min="0" step="any" size="6"></label>
+      <label>Modificado após <input name="after" type="date"></label>
+      <label>antes de <input name="before" type="date"></label>
+      <label>Marcação <select name="mark"><option value="">Todas</option><option value="keep">Manter</option><option value="delete">Excluir</option><option value="none">Sem marca</option></select></label>
+      <label>Dentro de <input name="under" placeholder="D:\Projetos" size="12"></label>
+      <button class="primary" type="submit">Filtrar</button>
+      <button type="reset" id="resetFilters">Limpar</button>
+    </form>
+    <div class="toolbar">
+      <span id="filesSummary" class="muted"></span>
+      <div class="spacer"></div>
+      <div class="bulkbar" id="filesBulk"></div>
+    </div>
+    <table class="list" id="filesTable"></table>
+    <div class="pager" id="filesPager"></div>
+  </section>
+
+  <!-- SUGESTÕES -->
+  <section id="tab-suggest" class="tab">
+    <div class="toolbar"><span class="muted" id="suggestInfo"></span><div class="spacer"></div>
+      <button id="suggestRefresh">Recalcular</button></div>
+    <div id="suggestList"></div>
+  </section>
+
+  <!-- PLANO D: -->
+  <section id="tab-plan" class="tab">
+    <div id="planSummary" class="cards"></div>
+    <div class="panel">
+      <div class="panel-head"><h2>Será mantido (compactado para C: e restaurado depois)</h2>
+        <button class="primary" id="exportPlan">Exportar plano</button></div>
+      <table class="list" id="planKeep"></table>
+    </div>
+    <div class="panel danger">
+      <div class="panel-head"><h2>Será PERDIDO na formatação (sem marca Manter)</h2></div>
+      <table class="list" id="planLost"></table>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -409,6 +409,7 @@ const EXEC_PHASES = [
   ["compactar", "Compactar para o C: o que será mantido do D:"],
   ["verificar", "Verificar a integridade dos pacotes"],
   ["formatar", "Formatar o D: (NTFS) e verificar o volume"],
+  ["saude", "Verificar a saúde do SSD do D: (SMART + teste)"],
   ["restaurar", "Restaurar os pacotes no D: e conferir"],
   ["finalizar", "Remover os pacotes do C: (opcional)"],
 ];
@@ -457,6 +458,7 @@ async function loadExecution() {
   } else {
     $("#execProgress").innerHTML = `<div class="empty">Nenhuma etapa em andamento.</div>`;
   }
+  renderHealth(st.health);
   const box = $("#execLog");
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
   box.textContent = r.log.length ? r.log.join("\n") : "(vazio)";
@@ -465,6 +467,35 @@ async function loadExecution() {
   clearTimeout(execTimer);
   if (currentTab === "execution") execTimer = setTimeout(() => loadExecution().catch(() => {}), 2000);
 }
+const EVENT_LABEL = { 7: "setor defeituoso", 11: "erro do controlador", 51: "erro de paginação (E/S)", 52: "falha prevista (SMART)",
+  55: "corrupção do sistema de arquivos", 98: "volume precisa de verificação", 129: "reset do controlador",
+  137: "erro de log NTFS", 153: "E/S repetida", 157: "disco removido sem aviso" };
+
+function renderHealth(h) {
+  const el = $("#execHealth");
+  if (!h) { el.innerHTML = `<div class="empty">Ainda não verificado. Rode a etapa <b>6 · saúde</b> no executor.</div>`; return; }
+  const r = h.report, t = h.test;
+  const v = { bom: ["folgado", "✅", "SSD saudável"], atencao: ["suficiente", "⚠️", "SSD com pontos de atenção"],
+    ruim: ["insuficiente", "⛔", "SSD com problema — não restaure nele"] }[h.verdict];
+  const na = (x, suf = "") => (x === null || x === undefined ? "—" : `${fmtNum(x)}${suf}`);
+  const ev = Object.entries(h.events_by_id || {}).map(([id, n]) => `${n}× ${EVENT_LABEL[id] || "evento " + id}`).join(" · ") || "nenhum";
+  el.innerHTML = `
+    <div class="verdict ${v[0]}"><div class="icon">${v[1]}</div><div><div class="t">${v[2]}</div>
+      ${[...h.issues.map((i) => `✗ ${esc(i)}`), ...h.warnings.map((w) => `⚠ ${esc(w)}`)].join("<br>") || "Nenhum problema encontrado."}
+      <div class="muted">Verificado em ${fmtDateTime(h.checked_at)}</div></div></div>
+    <dl class="kv">
+      <dt>Disco</dt><dd>${esc(r.name)} · ${esc(r.bus)} ${esc(r.media)} · firmware ${esc(r.firmware)} · ${fmtBytes(r.size)}</dd>
+      <dt>Estado</dt><dd>disco ${esc(r.health)}/${esc(r.operational)} · volume ${esc(r.volume_health)} (${esc(r.filesystem)}) · verificação: ${esc(r.volume_scan || "—")}</dd>
+      <dt>Desgaste (SMART)</dt><dd>${r.reliability_error ? "indisponível: " + esc(r.reliability_error) : na(r.wear, "% da vida útil usada")}</dd>
+      <dt>Temperatura</dt><dd>${na(r.temperature, " °C")} (máx. ${na(r.temperature_max, " °C")})</dd>
+      <dt>Horas ligado</dt><dd>${na(r.power_on_hours, " h")}</dd>
+      <dt>Erros de leitura</dt><dd>${na(r.read_errors_total)} (não corrigidos: ${na(r.read_errors_uncorrected)})</dd>
+      <dt>Erros de escrita</dt><dd>${na(r.write_errors_total)} (não corrigidos: ${na(r.write_errors_uncorrected)})</dd>
+      <dt>Eventos (30 dias)</dt><dd title="${esc(ev)}">${esc(ev)}</dd>
+      <dt>Teste de escrita/leitura</dt><dd>${t ? `${fmtBytes(t.size)} · escrita ${Math.round(t.write_mbps)} MB/s · leitura ${Math.round(t.read_mbps)} MB/s · ${t.errors.length ? `<b style="color:var(--del)">${t.errors.length} erro(s)</b>` : "dados íntegros"}` : "não executado"}</dd>
+    </dl>`;
+}
+
 async function launchExecutor(simular) {
   try {
     await api("/api/executor/launch", { simular });

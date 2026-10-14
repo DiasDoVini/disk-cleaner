@@ -47,6 +47,7 @@ PHASES = [
     ("compactar", "Compactar para o C: o que será mantido do D:"),
     ("verificar", "Verificar a integridade dos pacotes"),
     ("formatar", "Formatar o D: (NTFS) e verificar o volume"),
+    ("saude", "Verificar a saúde do SSD do D: (SMART + teste)"),
     ("restaurar", "Restaurar os pacotes no D: e conferir"),
     ("finalizar", "Remover os pacotes do C: (opcional)"),
 ]
@@ -843,7 +844,209 @@ def phase_formatar(st, sim):
     return True
 
 
-# ------------------------------------------------------------------ 6. restaurar
+# ------------------------------------------------------------------ 6. saúde do SSD
+HEALTH_PATH = os.path.join(DATA, "saude-ssd.json")
+# eventos do log de Sistema que indicam problema de disco/sistema de arquivos
+DISK_EVENTS = {7: "setor defeituoso", 51: "erro de paginação (E/S)", 153: "E/S repetida", 129: "reset do controlador",
+               11: "erro do controlador", 52: "falha prevista (SMART)", 157: "disco removido sem aviso",
+               55: "corrupção do sistema de arquivos", 98: "volume precisa de verificação", 137: "erro de log NTFS"}
+
+
+def disk_report(drive):
+    """SMART, estado do disco/volume e eventos recentes do disco que contém a unidade."""
+    ps = (
+        f"$p = Get-Partition -DriveLetter {drive}; $n = $p.DiskNumber; "
+        "$pd = Get-PhysicalDisk | Where-Object DeviceId -eq \"$n\"; $dk = Get-Disk -Number $n; "
+        f"$v = Get-Volume -DriveLetter {drive}; "
+        "$r = $null; $rerr = $null; try { $r = $pd | Get-StorageReliabilityCounter -ErrorAction Stop } catch { $rerr = $_.Exception.Message }; "
+        "$ev = @(); try { $ev = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='disk','Ntfs','stornvme','storahci','volmgr','partmgr'; "
+        "Id=7,11,51,52,55,98,129,137,153,157; StartTime=(Get-Date).AddDays(-30)} -ErrorAction Stop | "
+        f"Where-Object {{ $_.Message -match \"Harddisk$n\\\\|Disco $n |Disk $n |volume {drive}:\" }} | "
+        "Select-Object @{n='id';e={$_.Id}}, @{n='source';e={$_.ProviderName}}, @{n='time';e={$_.TimeCreated.ToString('s')}}) } catch {}; "
+        "[pscustomobject]@{ disk_number=$n; name=$pd.FriendlyName; media=\"$($pd.MediaType)\"; bus=\"$($pd.BusType)\"; "
+        "firmware=$pd.FirmwareVersion; size=$pd.Size; health=\"$($pd.HealthStatus)\"; operational=\"$($pd.OperationalStatus)\"; "
+        "disk_health=\"$($dk.HealthStatus)\"; volume_health=\"$($v.HealthStatus)\"; volume_status=\"$($v.OperationalStatus)\"; "
+        "filesystem=$v.FileSystem; free=$v.SizeRemaining; reliability_error=$rerr; "
+        "wear=$r.Wear; temperature=$r.Temperature; temperature_max=$r.TemperatureMax; power_on_hours=$r.PowerOnHours; "
+        "read_errors_total=$r.ReadErrorsTotal; read_errors_uncorrected=$r.ReadErrorsUncorrected; "
+        "write_errors_total=$r.WriteErrorsTotal; write_errors_uncorrected=$r.WriteErrorsUncorrected; "
+        "start_stop_cycles=$r.StartStopCycleCount; events=$ev } | ConvertTo-Json -Depth 4 -Compress"
+    )
+    rc, out, err = powershell(ps)
+    if rc != 0:
+        raise RuntimeError(err or out)
+    rep = json.loads(out)
+    ev = rep.get("events") or []
+    rep["events"] = [ev] if isinstance(ev, dict) else ev  # ConvertTo-Json devolve objeto quando há 1 só
+    return rep
+
+
+def _aligned_read_hash(path, chunk):
+    """Lê o arquivo sem o cache do Windows (FILE_FLAG_NO_BUFFERING) e devolve (crc32, bytes)."""
+    import zlib
+    k32 = ctypes.windll.kernel32
+    k32.CreateFileW.restype = ctypes.c_void_p
+    k32.VirtualAlloc.restype = ctypes.c_void_p
+    GENERIC_READ, OPEN_EXISTING, NO_BUFFERING, SEQUENTIAL = 0x80000000, 3, 0x20000000, 0x08000000
+    h = k32.CreateFileW(lp(path), GENERIC_READ, 1, None, OPEN_EXISTING, NO_BUFFERING | SEQUENTIAL, None)
+    if h in (None, ctypes.c_void_p(-1).value):
+        raise OSError(ctypes.GetLastError(), "CreateFile falhou")
+    buf = k32.VirtualAlloc(None, chunk, 0x3000, 0x04)  # memória alinhada à página, exigida pelo NO_BUFFERING
+    got = ctypes.c_ulong(0)
+    crc = 0
+    total = 0
+    try:
+        while True:
+            if not k32.ReadFile(ctypes.c_void_p(h), ctypes.c_void_p(buf), chunk, ctypes.byref(got), None):
+                raise OSError(ctypes.GetLastError(), f"ReadFile falhou após {total} bytes")
+            if got.value == 0:
+                break
+            crc = zlib.crc32(ctypes.string_at(buf, got.value), crc)
+            total += got.value
+    finally:
+        k32.CloseHandle(ctypes.c_void_p(h))
+        k32.VirtualFree(ctypes.c_void_p(buf), 0, 0x8000)
+    return crc, total
+
+
+def write_read_test(drive, size_gb, st=None):
+    """Grava arquivos de 1 GB com dados aleatórios e relê sem cache, comparando o CRC32.
+
+    Os dados vêm de um conjunto de blocos aleatórios gerado uma vez, com o número da posição gravado
+    no início de cada bloco: rápido (mede o disco, não a CPU) e ainda detecta blocos trocados de lugar.
+    """
+    import zlib
+    folder = f"{drive}:\\_teste_saude_ssd"
+    os.makedirs(folder, exist_ok=True)
+    per_file = 1024 ** 3
+    pool = [os.urandom(CHUNK) for _ in range(16)]
+    files, errors = [], []
+    t0 = time.time()
+    try:
+        n = 0
+        for i in range(size_gb):
+            path = os.path.join(folder, f"teste_{i:03d}.bin")
+            crc = 0
+            with open(lp(path), "wb", buffering=0) as f:
+                written = 0
+                while written < per_file:
+                    block = n.to_bytes(8, "little") + pool[n % len(pool)][8:]
+                    n += 1
+                    f.write(block)
+                    crc = zlib.crc32(block, crc)
+                    written += len(block)
+                    if st:
+                        st.tick(add=len(block), current=f"gravando {path}")
+                f.flush()
+                os.fsync(f.fileno())
+            files.append((path, crc))
+        write_s = time.time() - t0
+        t1 = time.time()
+        for path, expected in files:
+            if st:
+                st.tick(current=f"relendo sem cache {path}")
+            try:
+                got, n = _aligned_read_hash(path, CHUNK)
+                if got != expected or n != per_file:
+                    errors.append(f"{path}: dados lidos diferentes dos gravados")
+            except OSError as e:
+                errors.append(f"{path}: {e}")
+            if st:
+                st.tick(add=per_file, files=1)
+        read_s = time.time() - t1
+    finally:
+        shutil.rmtree(lp(folder), ignore_errors=True)
+    total = size_gb * per_file
+    return {"size": total, "write_mbps": total / 1048576 / max(write_s, 0.001),
+            "read_mbps": total / 1048576 / max(read_s, 0.001), "errors": errors}
+
+
+def health_verdict(rep, test):
+    issues, warnings = [], []
+    if rep.get("health") not in ("Healthy", None):
+        issues.append(f"o Windows informa o disco como '{rep.get('health')}'")
+    for k, label in (("read_errors_uncorrected", "erros de leitura não corrigidos"),
+                     ("write_errors_uncorrected", "erros de escrita não corrigidos")):
+        if rep.get(k):
+            issues.append(f"{rep[k]} {label} (SMART)")
+    wear = rep.get("wear")
+    if wear is not None:
+        if wear >= 90:
+            issues.append(f"desgaste em {wear}% — perto do fim da vida útil")
+        elif wear >= 70:
+            warnings.append(f"desgaste em {wear}%")
+    temp = rep.get("temperature")
+    if temp and temp >= 70:
+        warnings.append(f"temperatura alta ({temp} °C)")
+    hard = [e for e in rep.get("events") or [] if e["id"] in (7, 11, 51, 52, 129)]
+    if hard:
+        warnings.append(f"{len(hard)} evento(s) de erro de disco nos últimos 30 dias")
+    if rep.get("volume_health") not in ("Healthy", None):
+        warnings.append(f"volume em estado '{rep.get('volume_health')}'")
+    if test:
+        if test["errors"]:
+            issues.append(f"teste de escrita/leitura falhou em {len(test['errors'])} arquivo(s)")
+        if test["read_mbps"] < 150 or test["write_mbps"] < 80:
+            warnings.append(f"velocidade baixa para SSD SATA (leitura {test['read_mbps']:.0f} MB/s, escrita {test['write_mbps']:.0f} MB/s)")
+    verdict = "ruim" if issues else "atencao" if warnings else "bom"
+    return verdict, issues, warnings
+
+
+def phase_saude(st, sim):
+    print(f"\nColetando dados do SSD do {TARGET}: (SMART, estado, log de eventos)…")
+    rep = disk_report(TARGET)
+    ev_counts = {}
+    for e in rep.get("events") or []:
+        ev_counts[e["id"]] = ev_counts.get(e["id"], 0) + 1
+    print(f"  {rep['name']} · {rep['bus']} {rep['media']} · firmware {rep['firmware']} · {fmt(rep['size'])}")
+    print(f"  Estado: disco {rep['health']}/{rep['operational']} · volume {rep['volume_health']} ({rep['filesystem']})")
+    if rep.get("reliability_error"):
+        print(f"  SMART indisponível: {rep['reliability_error']}")
+    else:
+        print(f"  SMART: desgaste {rep.get('wear')}% · temperatura {rep.get('temperature')} °C (máx {rep.get('temperature_max')}) · "
+              f"{rep.get('power_on_hours')} h ligado")
+        print(f"         erros de leitura {rep.get('read_errors_total')} (não corrigidos {rep.get('read_errors_uncorrected')}) · "
+              f"escrita {rep.get('write_errors_total')} (não corrigidos {rep.get('write_errors_uncorrected')})")
+    print("  Eventos (30 dias): " + (", ".join(f"{n}× {DISK_EVENTS.get(i, i)}" for i, n in ev_counts.items()) or "nenhum"))
+    rc, scan, err = powershell(f"(Repair-Volume -DriveLetter {TARGET} -Scan).ToString()")
+    rep["volume_scan"] = scan or (err.splitlines()[0] if err else "")
+    print(f"  Verificação do volume: {rep['volume_scan']}")
+
+    test = None
+    free = rep.get("free") or free_space(TARGET)
+    if sim:
+        print("(simulação: o teste de escrita/leitura não é executado)")
+    else:
+        max_gb = max(0, int((free - 20 * GB) // GB))
+        default = min(32, max_gb)
+        print(f"\nTeste de escrita/leitura: grava dados aleatórios em {TARGET}:\\_teste_saude_ssd, relê sem cache, compara e apaga.")
+        print("  Com o D: vazio, este é o melhor momento. Cada GB leva poucos segundos num SSD saudável.")
+        ans = ask(f"  Quantos GB testar? (0 pula, Enter = {default}, máx {max_gb}): ")
+        size_gb = default if not ans else int(ans) if ans.isdigit() else 0
+        size_gb = min(size_gb, max_gb)
+        if size_gb > 0:
+            st.start_progress("saude", 2 * size_gb * GB)
+            log(f"Teste de escrita/leitura de {size_gb} GB no {TARGET}:…")
+            test = write_read_test(TARGET, size_gb, st)
+            log(f"  escrita {test['write_mbps']:.0f} MB/s · leitura {test['read_mbps']:.0f} MB/s · "
+                + (f"{len(test['errors'])} ERRO(S): {test['errors'][0]}" if test["errors"] else "dados íntegros"))
+
+    verdict, issues, warnings = health_verdict(rep, test)
+    result = {"checked_at": time.time(), "report": rep, "events_by_id": ev_counts, "test": test,
+              "verdict": verdict, "issues": issues, "warnings": warnings}
+    if not sim:
+        with open(HEALTH_PATH, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=1)
+        st.data["health"] = result
+    label = {"bom": "SAUDÁVEL", "atencao": "ATENÇÃO", "ruim": "PROBLEMA"}[verdict]
+    log(f"Saúde do SSD: {label}" + "".join(f"\n   ✗ {i}" for i in issues) + "".join(f"\n   ⚠ {w}" for w in warnings))
+    if verdict == "ruim":
+        print("\n⛔ Não recomendo restaurar os dados neste SSD. Os pacotes continuam seguros no C:.")
+        return False
+    return True
+
+
+# ------------------------------------------------------------------ 7. restaurar
 def restore_archive(zpath, root, st=None, manifest=None):
     errors = []
     exact = {e[0]: e[2] for e in (manifest or {}).get("entries", []) if len(e) > 2}  # zip arredonda/limita datas
@@ -966,13 +1169,19 @@ def phase_finalizar(st, sim):
 
 
 RUNNERS = {"preparar": phase_preparar, "limpar_c": phase_limpar_c, "compactar": phase_compactar,
-           "verificar": phase_verificar, "formatar": phase_formatar, "restaurar": phase_restaurar,
+           "verificar": phase_verificar, "formatar": phase_formatar, "saude": phase_saude, "restaurar": phase_restaurar,
            "finalizar": phase_finalizar}
 DONE = ("concluida", "aceita")
 
 
 def can_run(st, idx):
     pid = PHASES[idx][0]
+    if pid == "saude":  # só lê dados e grava numa pasta própria; pode rodar a qualquer momento
+        if st.phase("formatar")["status"] not in DONE:
+            return True, "o D: ainda não foi formatado: o teste de escrita usa o espaço livre atual"
+        return True, ""
+    if pid == "restaurar" and st.phase("saude")["status"] not in DONE and st.phase("formatar")["status"] in DONE:
+        return True, "a saúde do SSD ainda não foi verificada (etapa 6) — recomendo rodar antes de restaurar"
     if pid != "preparar" and not st.data.get("plan"):
         return False, "rode 'preparar' primeiro"
     if idx == 0:

@@ -15,6 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import distribution
 import rules
 from categories import COMPRESSION_RATIO, LABELS
 from scanner import FLAG_CLOUD, ScanJob, connect
@@ -522,11 +523,38 @@ def api_reveal(body):
     return {"error": "caminho não existe"}
 
 
+def api_destinations(_q):
+    return {"items": distribution.list_destinations(db())}
+
+
+def api_set_destinations(body):
+    n = distribution.set_destinations(db(), body.get("items") or [])
+    return {"ok": True, "count": n}
+
+
+def api_preview_distribution(q):
+    margin = int(float(q.get("margin_gb", 50)) * 1024 ** 3)
+    drives = {d["drive"]: {"total": d["total"], "used": d["used"], "free": d["free"]} for d in drives_info()}
+    return distribution.preview(db(), drives, margin)
+
+
+def api_distribution_script(body):
+    run = bool(body.get("run"))
+    script = distribution.robocopy_script(distribution.list_destinations(db()), run)
+    name = "distribuicao-real.cmd" if run else "distribuicao-ensaio.cmd"
+    path = os.path.join(DATA, name)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(script)
+    return {"ok": True, "path": path, "script": script}
+
+
 GET_ROUTES = {"/api/status": api_status, "/api/children": api_children, "/api/files": api_files,
               "/api/categories": api_categories, "/api/suggestions": api_suggestions, "/api/marks": api_marks,
-              "/api/plan": api_plan, "/api/projection": api_projection, "/api/executor": api_executor}
+              "/api/plan": api_plan, "/api/projection": api_projection, "/api/executor": api_executor,
+              "/api/destinations": api_destinations, "/api/preview-distribution": api_preview_distribution}
 POST_ROUTES = {"/api/scan": api_scan, "/api/marks": api_set_marks, "/api/export": api_export, "/api/reveal": api_reveal,
-               "/api/executor/launch": api_executor_launch}
+               "/api/executor/launch": api_executor_launch,
+               "/api/destinations": api_set_destinations, "/api/distribution-script": api_distribution_script}
 
 
 class Handler(BaseHTTPRequestHandler):

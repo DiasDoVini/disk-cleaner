@@ -157,7 +157,7 @@ function showTab(name) {
 $$(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 
 function refreshCurrent() {
-  const f = { overview: loadOverview, explore: () => loadExplore(exploreLoc), files: loadFiles, suggest: loadSuggest, plan: loadPlan, projection: loadProjection, execution: loadExecution }[currentTab];
+  const f = { overview: loadOverview, explore: () => loadExplore(exploreLoc), files: loadFiles, suggest: loadSuggest, plan: loadPlan, projection: loadProjection, dist: loadDist, execution: loadExecution }[currentTab];
   f && f().catch((e) => toast("Erro: " + e.message));
 }
 
@@ -507,3 +507,45 @@ $("#execSim").onclick = () => launchExecutor(true);
 
 // ------------------------------------------------------------ início
 loadOverview().catch((e) => toast("Erro: " + e.message));
+
+// ------------------------------------------------------------ distribuição
+async function saveDest(items) {
+  await api("/api/destinations", { items });
+  await loadDist();
+}
+async function loadDist() {
+  const p = await api("/api/preview-distribution");
+  const card = (d) => {
+    const b = p.before[d], a = p.after[d], st = p.status[d];
+    return `<div class="card ${st === "ok" ? "ok" : "warn"}"><div class="muted">${d}: livre depois</div><div class="big">${fmtBytes(a.free)}</div>
+      <div class="muted">agora ${fmtBytes(b.free)} · usado ${fmtBytes(b.used)} → ${fmtBytes(a.used)}</div>
+      <div>${st === "ok" ? "✓ Cabe" : st === "apertado" ? "⚠ Folga abaixo de " + fmtBytes(p.margin) : "✗ Não cabe"}</div></div>`;
+  };
+  $("#distSummary").innerHTML = card("C") + card("D") +
+    `<div class="card"><div class="muted">Move entre discos</div><div class="big">${fmtBytes(p.moved_total)}</div><div class="muted">${p.items.length} pasta(s) com destino</div></div>`;
+  $("#distWarnings").innerHTML = p.warnings.map((w) => `<div class="tag delete">${esc(w.path)}: ${esc(w.msg)}</div>`).join(" ");
+  const rows = p.items.map((i) => `<tr>
+    <td title="${esc(i.path)}">${esc(i.path)}</td>
+    <td class="num">${i.found ? fmtBytes(i.net) : "—"}</td>
+    <td>${i.cross_drive ? "⇄ " : ""}<input class="destInput" data-path="${esc(i.path)}" value="${esc(i.target)}" size="44"></td>
+    <td>${esc(i.note)}</td></tr>`).join("");
+  $("#distTable").innerHTML = `<tr><th>Origem</th><th>Tamanho</th><th>Destino</th><th>Nota</th></tr>` +
+    (rows || `<tr><td colspan="4" class="muted">Nenhum destino definido.</td></tr>`);
+  $$(".destInput", $("#distTable")).forEach((inp) => inp.addEventListener("change", () =>
+    saveDest([{ path: inp.dataset.path, target: inp.value }]).catch((e) => toast("Erro: " + e.message))));
+}
+$("#distForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  saveDest([{ path: $("#distPath").value, target: $("#distTarget").value, note: $("#distNote").value }])
+    .then(() => e.target.reset()).catch((err) => toast("Erro: " + err.message));
+});
+async function distScript(run) {
+  const r = await api("/api/distribution-script", { run });
+  $("#distScript").textContent = `Salvo em ${r.path}
+
+${r.script}`;
+}
+$("#distEnsaio").addEventListener("click", () => distScript(false).catch((e) => toast("Erro: " + e.message)));
+$("#distReal").addEventListener("click", () => {
+  if (confirm("O script real MOVE as pastas (apaga a origem após copiar). Gerar mesmo assim? Ele só é gerado, não executado.")) distScript(true).catch((e) => toast("Erro: " + e.message));
+});

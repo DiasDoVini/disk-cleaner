@@ -51,6 +51,12 @@ CREATE TABLE IF NOT EXISTS scans (
     used_at_scan INTEGER
 );
 CREATE TABLE IF NOT EXISTS scan_errors (drive TEXT, path TEXT, message TEXT);
+CREATE TABLE IF NOT EXISTS destinations (
+    path TEXT PRIMARY KEY,
+    target TEXT NOT NULL,
+    note TEXT,
+    updated REAL NOT NULL
+);
 """
 
 INDEXES = """

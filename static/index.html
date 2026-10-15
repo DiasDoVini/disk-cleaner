@@ -19,6 +19,7 @@
     <button data-tab="suggest">Sugestões</button>
     <button data-tab="plan">Plano D:</button>
     <button data-tab="projection">Projeção</button>
+    <button data-tab="dist">Distribuição</button>
     <button data-tab="execution">Execução</button>
   </nav>
   <div class="scanbox">
@@ -137,6 +138,29 @@
     </div>
     <div class="panel"><div class="panel-head"><h2>Maiores exclusões no C: (marcadas Excluir)</h2></div>
       <table class="list" id="projDeletes"></table></div>
+  </section>
+
+  <!-- DISTRIBUIÇÃO -->
+  <section id="tab-dist" class="tab">
+    <div id="distSummary" class="cards"></div>
+    <div class="panel">
+      <div class="panel-head"><h2>Para onde cada pasta vai</h2>
+        <span>
+          <button id="distEnsaio">Gerar ensaio (.cmd)</button>
+          <button id="distReal" class="primary">Gerar script real (.cmd)</button>
+        </span></div>
+      <p class="muted">Nada é movido por este app: ele só calcula o efeito em C: e D: e gera um script robocopy para você revisar e rodar. Destino vazio remove a linha.</p>
+      <div id="distWarnings"></div>
+      <table class="list" id="distTable"></table>
+      <h3>Adicionar</h3>
+      <form id="distForm" class="inline">
+        <input id="distPath" placeholder="Origem (ex.: D:\Imagens)" size="40" required>
+        <input id="distTarget" placeholder="Destino (ex.: D:\Fotos)" size="40" required>
+        <input id="distNote" placeholder="Nota (opcional)" size="24">
+        <button class="primary">Adicionar</button>
+      </form>
+      <pre id="distScript" class="muted"></pre>
+    </div>
   </section>
 
   <!-- EXECUÇÃO -->

@@ -1,7 +1,7 @@
 # Roadmap — Disk Cleaner (`disk-cleaner`)
 
 <!-- pm:kanban-note -->
-> **Acompanhamento:** o andamento de cada item deste roadmap fica no kanban local (`pm status`; veja a seção "Gestão do projeto" no CLAUDE.md). Este arquivo é a estratégia; o quadro é o estado.
+> **Acompanhamento:** o andamento de cada item deste roadmap fica no quadro kanban do mantenedor. Este arquivo é a estratégia; o quadro é o estado.
 
 Auditoria de 2026-12-03, feita sem alterar código, sem commits e sem builds.
 

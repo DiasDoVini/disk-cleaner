@@ -3,6 +3,5 @@
   "project_id": 9,
   "view_id": 40,
   "board": "http://localhost:3456/projects/9/40",
-  "cli": "python C:/Users/Vini/Dev/project-manager/pm.py",
   "docs": "Skill `kanban` e seção 'Gestão do projeto' no CLAUDE.md"
 }

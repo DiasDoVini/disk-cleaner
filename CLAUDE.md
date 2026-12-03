@@ -7,7 +7,7 @@ Converse em português do Brasil.
 
 Este projeto é acompanhado no kanban local: http://localhost:3456/projects/9/40 (Vikunja, quadro `disk-cleaner`).
 **O quadro é a fonte da verdade** do que está pendente, em andamento e feito; `ROADMAP.md` é a estratégia
-de lançamento. Siga o skill `kanban`. `pm` = `python C:/Users/Vini/Dev/project-manager/pm.py` (funciona de qualquer pasta do projeto, inclusive worktrees).
+de lançamento. Siga o skill `kanban`, que define o comando `pm` (CLI do kanban na máquina do mantenedor; sem ela, ignore esta seção).
 
 - **Ao começar a sessão:** `pm status`.
 - **Antes de trabalhar numa tarefa do quadro:** `pm start N`. **Ao terminar:** `pm done N -m "o que foi feito + commit/PR"`.

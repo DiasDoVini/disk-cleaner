@@ -365,85 +365,6 @@ def api_plan(q):
     return build_plan(q.get("drive", "D"))
 
 
-def _topmost_paths(paths):
-    out = []
-    for p in sorted(paths, key=str.lower):
-        if not any(p.lower().startswith(t.lower().rstrip("\\") + "\\") for t in out):
-            out.append(p)
-    return out
-
-
-def deletes_summary(drive):
-    """Quanto as marcas Excluir liberam numa unidade (descontando o que foi marcado Manter dentro delas)."""
-    conn = db()
-    marks = load_marks()
-    prefix = drive + ":\\"
-    tops = _topmost_paths([p for p, m in marks.items() if m == "delete" and p.upper().startswith(prefix)])
-    keeps = [p for p, m in marks.items() if m == "keep" and p.upper().startswith(prefix)]
-    items, total = [], 0
-    for p in tops:
-        e = conn.execute("SELECT size, file_count, is_dir FROM entries WHERE path = ?", (p,)).fetchone()
-        if not e:
-            continue
-        size, count = e[0], e[1]
-        inner = _topmost_paths([k for k in keeps if k.lower().startswith(p.lower().rstrip("\\") + "\\")])
-        for k in inner:
-            r = conn.execute("SELECT size, file_count FROM entries WHERE path = ?", (k,)).fetchone()
-            if r:
-                size -= r[0]
-                count -= r[1]
-        items.append({"path": p, "size": size, "count": count, "is_dir": bool(e[2]), "kept_inside": len(inner)})
-        total += size
-    items.sort(key=lambda x: x["size"], reverse=True)
-    return {"total": total, "items": items}
-
-
-def api_projection(q):
-    """Como fica o espaço de C: e D: em cada fase do plano."""
-    margin = int(float(q.get("margin_gb", 20)) * 1024 ** 3)
-    drives = {d["drive"]: d for d in drives_info()}
-    c, d = drives["C"], drives["D"]
-    plan = build_plan("D")
-    c_del = deletes_summary("C")
-    archive_est, archive_max = plan["estimate"], plan["total"]  # max = sem compressão nenhuma
-
-    # Fase 1: exclusões do C: aplicadas + pacote compactado do D: gravado no C:
-    c_free_1 = c["free"] + c_del["total"] - archive_est
-    c_free_1_worst = c["free"] + c_del["total"] - archive_max
-    # Fase 2: D: formatado e restaurado; pacote removido do C:
-    c_free_2 = c["free"] + c_del["total"]
-    d_used_2 = plan["total"]
-    d_free_2 = d["total"] - d_used_2
-
-    if c_free_1_worst >= margin:
-        verdict, msg = "folgado", "Cabe mesmo se a compactação não reduzir nada."
-    elif c_free_1 >= margin:
-        verdict, msg = "suficiente", "Cabe pela estimativa de compactação, mas sem folga para o pior caso."
-    else:
-        verdict, msg = "insuficiente", "O pacote compactado não cabe no C: com a margem de segurança."
-    scan_drift = {}
-    for letter, info in drives.items():
-        sc = info.get("scan") or {}
-        if sc:
-            # sem used_at_scan (varreduras antigas) compara com o total lido, que ignora pastas protegidas
-            base = sc.get("used_at_scan") or sc.get("bytes", 0)
-            scan_drift[letter] = {"scanned_at": sc.get("finished"), "used_now": info["used"],
-                                  "delta": info["used"] - base, "approx": not sc.get("used_at_scan")}
-    return {
-        "margin": margin, "verdict": verdict, "message": msg,
-        "missing": max(0, margin - c_free_1), "missing_worst": max(0, margin - c_free_1_worst),
-        "scan_drift": scan_drift,
-        "C": {"total": c["total"], "used_now": c["used"], "free_now": c["free"],
-              "delete_total": c_del["total"], "delete_items": c_del["items"][:15], "delete_count": len(c_del["items"]),
-              "archive_estimate": archive_est, "archive_max": archive_max,
-              "free_phase1": c_free_1, "free_phase1_worst": c_free_1_worst,
-              "used_phase1": c["total"] - c_free_1, "free_final": c_free_2, "used_final": c["total"] - c_free_2},
-        "D": {"total": d["total"], "used_now": d["used"], "free_now": d["free"], "keep_total": plan["total"],
-              "keep_count": len(plan["items"]), "lost_total": plan["lost_total"],
-              "used_final": d_used_2, "free_final": d_free_2},
-    }
-
-
 def api_export(_q):
     plan = build_plan("D")
     out = os.path.join(DATA, "plano-D.json")
@@ -474,45 +395,6 @@ def api_set_marks(body):
         return {"error": "marca inválida"}
     set_marks(paths, mark)
     return {"ok": True, "count": len(paths)}
-
-
-EXEC_STATE = os.path.join(DATA, "executor-state.json")
-EXEC_LOG = os.path.join(DATA, "executor.log")
-
-
-def api_executor(_q):
-    st = None
-    if os.path.exists(EXEC_STATE):
-        for _ in range(3):  # o executor substitui o arquivo atomicamente; tenta de novo se pegar no meio
-            try:
-                with open(EXEC_STATE, "rb") as f:  # lê tudo de uma vez e fecha logo (o executor não consegue
-                    raw = f.read()                 # substituir o arquivo enquanto ele está aberto)
-                st = json.loads(raw.decode("utf-8"))
-                break
-            except (OSError, ValueError):
-                time.sleep(0.1)
-    lines = []
-    if os.path.exists(EXEC_LOG):
-        with open(EXEC_LOG, encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()[-120:]
-    if st and st.get("plan"):  # o plano congelado é grande; a tela só precisa do resumo
-        p = st["plan"]
-        st["plan"] = {k: p[k] for k in ("frozen_at", "keep_total", "estimate", "lost_total") if k in p}
-        st["plan"]["deletes_total"] = sum(d["size"] for d in p.get("deletes", []))
-        st["plan"]["keep"] = [{"path": k["path"], "size": k["size"]} for k in p.get("keep", [])]
-    return {"state": st, "log": [l.rstrip("\n") for l in lines], "now": time.time()}
-
-
-def api_executor_launch(body):
-    import ctypes
-    script = os.path.join(HERE, "executor.py")
-    sim = bool(body.get("simular"))
-    params = f'"{script}"' + (" --simular" if sim else "")
-    # "runas" mostra o UAC; a simulação não precisa de administrador
-    rc = ctypes.windll.shell32.ShellExecuteW(None, "open" if sim else "runas", sys.executable, params, HERE, 1)
-    if rc <= 32:
-        return {"error": "O executor não foi aberto (permissão de administrador negada?)"}
-    return {"ok": True}
 
 
 def api_reveal(body):
@@ -550,10 +432,8 @@ def api_distribution_script(body):
 
 GET_ROUTES = {"/api/status": api_status, "/api/children": api_children, "/api/files": api_files,
               "/api/categories": api_categories, "/api/suggestions": api_suggestions, "/api/marks": api_marks,
-              "/api/plan": api_plan, "/api/projection": api_projection, "/api/executor": api_executor,
-              "/api/destinations": api_destinations, "/api/preview-distribution": api_preview_distribution}
+              "/api/plan": api_plan, "/api/destinations": api_destinations, "/api/preview-distribution": api_preview_distribution}
 POST_ROUTES = {"/api/scan": api_scan, "/api/marks": api_set_marks, "/api/export": api_export, "/api/reveal": api_reveal,
-               "/api/executor/launch": api_executor_launch,
                "/api/destinations": api_set_destinations, "/api/distribution-script": api_distribution_script}
 
 

@@ -11,21 +11,19 @@ Auditoria de 2026-12-03, feita sem alterar código, sem commits e sem builds.
 público: **~30%**. Parado desde 2026-10-14.
 
 - App web local: Python só com biblioteca padrão + SQLite; ~3,5 mil linhas (Python, JS, HTML, CSS).
-- Abas de análise e marcação (Visão geral, Explorar, Arquivos, Sugestões, Plano D:), Projeção, Execução e
-  Distribuição.
-- `executor.py` (~1.280 linhas) **apaga arquivos e formata a unidade D:**, com confirmação por etapa e modo
-  `--simular`. Está amarrado a este PC (unidade `D`, `C:\Backup\D-manter`, rótulo "Disco 2", checagem das
-  pastas `AssetForge` e `Imagens`).
-- O app em si só lê o disco; o `README` diz que "nada é apagado" e não menciona o executor.
+- Abas de análise e marcação (Visão geral, Explorar, Arquivos, Sugestões, Plano D:) e Distribuição.
+- **O app só lê o disco.** O `executor.py` (apagava arquivos e formatava o D:, amarrado a este PC) e as abas
+  Projeção e Execução saíram em 2026-12-14; o código ficou na tag local `pessoal/executor` (`6734a90`) e
+  continua no histórico do git até a revisão do item "Remover referências pessoais".
+- A aba Plano D: ainda fala em "compactado para C: e restaurado depois" (fluxo do executor): rever junto com a
+  troca do par fixo C:/D:.
 - Sem testes, sem CI, sem licença, sem empacotamento.
 - `data/scan.db` (~1,4 GB) e o WAL (~0,5 GB) continuam ocupando espaço local (fora do git).
 
 ### `main` x `preview-distribuicao`
 
-**`main` não tem tudo.** O branch atual, `preview-distribuicao`, está 1 commit à frente de `main`
-(`6be2510`, "Aba Distribuição": `distribution.py` e mudanças em `scanner.py`, `server.py`, `static/`; 226
-linhas). `main` não tem nada que o branch não tenha, então o merge é fast-forward. Os dois branches estão
-enviados para `origin` (`DiasDoVini/disk-cleaner`, privado). O branch padrão no GitHub é `main`.
+Mesclados em 2026-12-14 (fast-forward): os dois apontam para `6734a90`, local e no `origin`
+(`DiasDoVini/disk-cleaner`, privado). O branch padrão no GitHub é `main`.
 
 ## Histórico
 
@@ -38,6 +36,8 @@ enviados para `origin` (`DiasDoVini/disk-cleaner`, privado). O branch padrão no
 | 2026-10-14 | Uso real: limpeza do C:, compactação, verificação, formatação e restauração do D: |
 | 2026-10-14 | Etapa "saúde" (SMART, eventos de disco, teste de escrita/leitura) |
 | 2026-10-14 | Aba Distribuição (destinos por pasta, preview de espaço, script robocopy) no branch `preview-distribuicao` |
+| 2026-12-14 | `preview-distribuicao` mesclado em `main` |
+| 2026-12-14 | Executor e abas Projeção/Execução fora da versão pública (preservados na tag `pessoal/executor`) |
 
 Sessões de origem (arquivadas): "Backup projetos e recuperar unidade D" e "Organização de pastas C: e D:"
 (plano em `C:\Users\Vini\File distribuition\PLANO-DISTRIBUICAO.md`).
@@ -48,20 +48,18 @@ Posicionamento sugerido: *"analise o disco, marque o que manter e planeje a migr
 Só listar ocupação de disco já é bem coberto por WizTree, WinDirStat e TreeSize.
 
 ### P0
-- [ ] Mesclar `preview-distribuicao` em `main` (fast-forward) e enviar.
-- [ ] **Decidir o destino do executor.** Recomendação: tirar `executor.py` e as abas Execução/Projeção da
-      versão pública (preservando-os num branch ou tag pessoal). Publicar um formatador amarrado a um PC é o
-      maior risco do projeto.
+- [x] Mesclar `preview-distribuicao` em `main` (fast-forward) e enviar.
+- [x] **Decidir o destino do executor.** Decidido: `executor.py` e as abas Execução/Projeção saem da versão
+      pública e ficam na tag `pessoal/executor`.
 
 ### P1 — bloqueia publicar
-- [ ] Remover referências pessoais: `C:\Users\...\Backup` em `rules.py`, `terravania-*` em `D_DISPOSABLE`,
-      `AssetForge`/`Imagens`/"Disco 2" em `executor.py`; revisar o histórico do git.
+- [ ] Remover referências pessoais: `C:\Users\...\Backup` em `rules.py`, `terravania-*` em `D_DISPOSABLE`;
+      revisar o histórico do git (o `executor.py` antigo, com `AssetForge`/`Imagens`/"Disco 2", ainda está nele).
 - [ ] Trocar o par fixo C:/D: por detecção das unidades (regra "D: — manter", aba Plano D:, filtros e botões).
 - [ ] Endurecer o servidor local: validar o cabeçalho `Host` (DNS rebinding exporia a lista de arquivos nos
       GET) e exigir `Origin` ou token nos POST (hoje POST sem `Origin` é aceito).
 - [ ] Revisar o gerador de robocopy: caminhos com caracteres especiais do `cmd`; o modo real usa `/MOVE`.
-- [ ] Testes (pytest) para `categories`, `rules`, `distribution`, `scanner` em árvore temporária e, se o
-      executor ficar, para `delete_except`, junções e itens protegidos.
+- [ ] Testes (pytest) para `categories`, `rules`, `distribution`, `scanner` em árvore temporária.
 - [ ] Licença (recomendação: MIT) e aviso de "sem garantia" sobre scripts e exclusões.
 - [ ] README em inglês + `README.pt-BR.md`, com capturas feitas sobre um disco de demonstração.
 - [ ] Interface em inglês com opção pt-BR.

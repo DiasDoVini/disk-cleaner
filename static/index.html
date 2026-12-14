@@ -18,9 +18,7 @@
     <button data-tab="files">Arquivos</button>
     <button data-tab="suggest">Sugestões</button>
     <button data-tab="plan">Plano D:</button>
-    <button data-tab="projection">Projeção</button>
     <button data-tab="dist">Distribuição</button>
-    <button data-tab="execution">Execução</button>
   </nav>
   <div class="scanbox">
     <span id="scanStatus" class="muted"></span>
@@ -117,29 +115,6 @@
     </div>
   </section>
 
-  <!-- PROJEÇÃO -->
-  <section id="tab-projection" class="tab">
-    <div id="projVerdict"></div>
-    <div id="projDrift"></div>
-    <div class="panel">
-      <div class="panel-head"><h2>Espaço em cada fase</h2>
-        <label class="muted">Margem de segurança no C:
-          <input id="projMargin" type="number" min="0" step="5" value="20" style="width:70px"> GB</label></div>
-      <div class="legend">
-        <span><i class="sw used"></i>Ocupado</span><span><i class="sw archive"></i>Pacote compactado do D:</span>
-        <span><i class="sw restored"></i>Dados restaurados</span><span><i class="sw freed"></i>Liberado pelas exclusões</span>
-        <span><i class="sw free"></i>Livre</span><span><i class="sw margin"></i>Margem de segurança</span>
-      </div>
-      <div id="projBars"></div>
-    </div>
-    <div class="grid2">
-      <div class="panel"><div class="panel-head"><h2>Contas do C:</h2></div><table class="list calc" id="projCalcC"></table></div>
-      <div class="panel"><div class="panel-head"><h2>Contas do D:</h2></div><table class="list calc" id="projCalcD"></table></div>
-    </div>
-    <div class="panel"><div class="panel-head"><h2>Maiores exclusões no C: (marcadas Excluir)</h2></div>
-      <table class="list" id="projDeletes"></table></div>
-  </section>
-
   <!-- DISTRIBUIÇÃO -->
   <section id="tab-dist" class="tab">
     <div id="distSummary" class="cards"></div>
@@ -163,28 +138,6 @@
     </div>
   </section>
 
-  <!-- EXECUÇÃO -->
-  <section id="tab-execution" class="tab">
-    <div class="panel">
-      <div class="panel-head"><h2>Executor do plano</h2>
-        <div class="toolbar" style="margin:0">
-          <button id="execSim">Simular (não altera nada)</button>
-          <button id="execLaunch" class="primary">Abrir executor (administrador)</button>
-        </div></div>
-      <p class="muted" style="margin:0">O executor abre numa janela de terminal com permissão de administrador (o Windows vai pedir confirmação).
-        Cada etapa mostra o que vai fazer e só age depois que você digita a confirmação lá. Ele pode ser fechado e reaberto:
-        as etapas continuam de onde pararam. Esta aba acompanha o progresso.</p>
-    </div>
-    <div id="execPlan" class="cards"></div>
-    <div class="grid2">
-      <div class="panel"><div class="panel-head"><h2>Etapas</h2></div><div id="execPhases"></div></div>
-      <div class="panel"><div class="panel-head"><h2>Progresso</h2></div><div id="execProgress"></div></div>
-    </div>
-    <div class="panel"><div class="panel-head"><h2>Saúde do SSD do D:</h2><span class="muted">data/saude-ssd.json</span></div>
-      <div id="execHealth"></div></div>
-    <div class="panel"><div class="panel-head"><h2>Registro</h2><span class="muted">data/executor.log</span></div>
-      <pre id="execLog" class="logbox"></pre></div>
-  </section>
 </main>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

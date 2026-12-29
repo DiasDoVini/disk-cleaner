@@ -78,9 +78,9 @@ table.list tr.delete td:first-child { box-shadow: inset 3px 0 var(--del); }
 .tag.keep { background: var(--keep-weak); color: var(--keep); }
 .tag.delete { background: var(--del-weak); color: var(--del); }
 .tag.inh { opacity: .65; font-weight: 500; }
-.tag.seguro { background: var(--keep-weak); color: var(--keep); }
-.tag.revisar { background: var(--warn-weak); color: var(--warn); }
-.tag.manter { background: var(--accent-weak); color: var(--accent); }
+.tag.safe { background: var(--keep-weak); color: var(--keep); }
+.tag.review { background: var(--warn-weak); color: var(--warn); }
+.tag.protect { background: var(--accent-weak); color: var(--accent); }
 .tag.cloud, .tag.link, .tag.err { background: var(--surface2); color: var(--muted); }
 
 .markbtns { display: inline-flex; gap: 3px; }

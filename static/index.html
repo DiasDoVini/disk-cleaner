@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,50 +13,51 @@
     <span>Disk Cleaner</span>
   </div>
   <nav class="tabs" role="tablist">
-    <button data-tab="overview" class="active">Visão geral</button>
-    <button data-tab="explore">Explorar</button>
-    <button data-tab="files">Arquivos</button>
-    <button data-tab="suggest">Sugestões</button>
-    <button data-tab="plan">Plano D:</button>
-    <button data-tab="dist">Distribuição</button>
+    <button data-tab="overview" class="active" data-i18n="tab.overview">Overview</button>
+    <button data-tab="explore" data-i18n="tab.explore">Explore</button>
+    <button data-tab="files" data-i18n="tab.files">Files</button>
+    <button data-tab="suggest" data-i18n="tab.suggest">Suggestions</button>
+    <button data-tab="plan" data-i18n="tab.plan">D: plan</button>
+    <button data-tab="dist" data-i18n="tab.dist">Distribution</button>
   </nav>
   <div class="scanbox">
     <span id="scanStatus" class="muted"></span>
-    <button id="scanBtn" class="primary">Varrer C: e D:</button>
+    <button id="scanBtn" class="primary" data-i18n="scan.button">Scan C: and D:</button>
+    <select id="langSel" title="Language / Idioma" aria-label="Language / Idioma"><option value="en">English</option><option value="pt-BR">Português (BR)</option></select>
   </div>
 </header>
 
 <main>
-  <!-- VISÃO GERAL -->
+  <!-- OVERVIEW -->
   <section id="tab-overview" class="tab active">
     <div id="driveCards" class="cards"></div>
     <div id="scanProgress"></div>
     <div class="grid2">
       <div class="panel">
-        <div class="panel-head"><h2>Por categoria</h2>
+        <div class="panel-head"><h2 data-i18n="ov.by_category">By category</h2>
           <select id="catDrive"><option value="">C: + D:</option><option value="C">C:</option><option value="D">D:</option></select>
         </div>
         <div id="catList"></div>
       </div>
       <div class="panel">
-        <div class="panel-head"><h2>Maiores pastas</h2>
+        <div class="panel-head"><h2 data-i18n="ov.largest">Largest folders</h2>
           <select id="topDrive"><option value="C">C:</option><option value="D" selected>D:</option></select>
         </div>
         <div id="topDirs"></div>
       </div>
     </div>
     <div class="panel">
-      <h2>Como usar</h2>
+      <h2 data-i18n="ov.howto">How to use</h2>
       <ol class="howto">
-        <li><b>Varra</b> as duas unidades (botão no topo). Leva alguns minutos.</li>
-        <li>Em <b>Sugestões</b>, revise o que pode ser excluído e o que deve ser mantido.</li>
-        <li>Em <b>Explorar</b>/<b>Arquivos</b>, marque <span class="tag keep">Manter</span> ou <span class="tag delete">Excluir</span>. A marca de uma pasta vale para tudo dentro dela (uma marca mais específica tem prioridade).</li>
-        <li>No <b>Plano D:</b>, confira que tudo que importa está como Manter e clique em <b>Exportar plano</b>. Nada é apagado por este app.</li>
+        <li data-i18n-html="ov.step1"><b>Scan</b> both drives (button at the top). It takes a few minutes.</li>
+        <li data-i18n-html="ov.step2">In <b>Suggestions</b>, review what can be deleted and what should be kept.</li>
+        <li data-i18n-html="ov.step3">In <b>Explore</b>/<b>Files</b>, mark items <span class="tag keep">Keep</span> or <span class="tag delete">Delete</span>. A folder's mark applies to everything inside it (a more specific mark takes priority).</li>
+        <li data-i18n-html="ov.step4">In the <b>D: plan</b>, check that everything that matters is marked Keep and click <b>Export plan</b>. This app never deletes anything.</li>
       </ol>
     </div>
   </section>
 
-  <!-- EXPLORAR -->
+  <!-- EXPLORE -->
   <section id="tab-explore" class="tab">
     <div class="toolbar">
       <div id="crumbs" class="crumbs"></div>
@@ -68,22 +69,22 @@
     <table class="list" id="exploreTable"></table>
   </section>
 
-  <!-- ARQUIVOS -->
+  <!-- FILES -->
   <section id="tab-files" class="tab">
     <form id="filters" class="filters">
-      <label>Unidade <select name="drive"><option value="">Todas</option><option>C</option><option>D</option></select></label>
-      <label>Tipo <select name="kind"><option value="files">Arquivos</option><option value="dirs">Pastas</option><option value="all">Ambos</option></select></label>
-      <label class="grow">Busca no caminho <input name="q" placeholder="ex.: Projetos .mp4"></label>
-      <label>Categoria <select name="category" id="catSelect"><option value="">Todas</option></select></label>
-      <label>Extensões <input name="ext" placeholder="mp4, zip" size="8"></label>
-      <label>Mín. MB <input name="min_size" type="number" min="0" step="any" size="6"></label>
-      <label>Máx. MB <input name="max_size" type="number" min="0" step="any" size="6"></label>
-      <label>Modificado após <input name="after" type="date"></label>
-      <label>antes de <input name="before" type="date"></label>
-      <label>Marcação <select name="mark"><option value="">Todas</option><option value="keep">Manter</option><option value="delete">Excluir</option><option value="none">Sem marca</option></select></label>
-      <label>Dentro de <input name="under" placeholder="D:\Projetos" size="12"></label>
-      <button class="primary" type="submit">Filtrar</button>
-      <button type="reset" id="resetFilters">Limpar</button>
+      <label><span data-i18n="f.drive">Drive</span> <select name="drive"><option value="" data-i18n="f.all">All</option><option>C</option><option>D</option></select></label>
+      <label><span data-i18n="f.kind">Type</span> <select name="kind"><option value="files" data-i18n="f.files">Files</option><option value="dirs" data-i18n="f.folders">Folders</option><option value="all" data-i18n="f.both">Both</option></select></label>
+      <label class="grow"><span data-i18n="f.search">Search in path</span> <input name="q" data-i18n-placeholder="f.search_ph" placeholder="e.g. Projects .mp4"></label>
+      <label><span data-i18n="f.category">Category</span> <select name="category" id="catSelect"><option value="" data-i18n="f.all">All</option></select></label>
+      <label><span data-i18n="f.ext">Extensions</span> <input name="ext" placeholder="mp4, zip" size="8"></label>
+      <label><span data-i18n="f.min">Min. MB</span> <input name="min_size" type="number" min="0" step="any" size="6"></label>
+      <label><span data-i18n="f.max">Max. MB</span> <input name="max_size" type="number" min="0" step="any" size="6"></label>
+      <label><span data-i18n="f.after">Modified after</span> <input name="after" type="date"></label>
+      <label><span data-i18n="f.before">before</span> <input name="before" type="date"></label>
+      <label><span data-i18n="f.mark">Mark</span> <select name="mark"><option value="" data-i18n="f.all">All</option><option value="keep" data-i18n="mark.keep">Keep</option><option value="delete" data-i18n="mark.delete">Delete</option><option value="none" data-i18n="f.nomark">No mark</option></select></label>
+      <label><span data-i18n="f.under">Inside</span> <input name="under" placeholder="D:\Projects" size="12"></label>
+      <button class="primary" type="submit" data-i18n="f.filter">Filter</button>
+      <button type="reset" id="resetFilters" data-i18n="f.clear">Clear</button>
     </form>
     <div class="toolbar">
       <span id="filesSummary" class="muted"></span>
@@ -94,45 +95,45 @@
     <div class="pager" id="filesPager"></div>
   </section>
 
-  <!-- SUGESTÕES -->
+  <!-- SUGGESTIONS -->
   <section id="tab-suggest" class="tab">
     <div class="toolbar"><span class="muted" id="suggestInfo"></span><div class="spacer"></div>
-      <button id="suggestRefresh">Recalcular</button></div>
+      <button id="suggestRefresh" data-i18n="sg.recalc">Recalculate</button></div>
     <div id="suggestList"></div>
   </section>
 
-  <!-- PLANO D: -->
+  <!-- D: PLAN -->
   <section id="tab-plan" class="tab">
     <div id="planSummary" class="cards"></div>
     <div class="panel">
-      <div class="panel-head"><h2>Será mantido (compactado para C: e restaurado depois)</h2>
-        <button class="primary" id="exportPlan">Exportar plano</button></div>
+      <div class="panel-head"><h2 data-i18n="pl.keep_title">Will be kept (compressed onto C: and restored later)</h2>
+        <button class="primary" id="exportPlan" data-i18n="pl.export">Export plan</button></div>
       <table class="list" id="planKeep"></table>
     </div>
     <div class="panel danger">
-      <div class="panel-head"><h2>Será PERDIDO na formatação (sem marca Manter)</h2></div>
+      <div class="panel-head"><h2 data-i18n="pl.lost_title">Will be LOST when formatting (no Keep mark)</h2></div>
       <table class="list" id="planLost"></table>
     </div>
   </section>
 
-  <!-- DISTRIBUIÇÃO -->
+  <!-- DISTRIBUTION -->
   <section id="tab-dist" class="tab">
     <div id="distSummary" class="cards"></div>
     <div class="panel">
-      <div class="panel-head"><h2>Para onde cada pasta vai</h2>
+      <div class="panel-head"><h2 data-i18n="ds.title">Where each folder goes</h2>
         <span>
-          <button id="distEnsaio">Gerar ensaio (.cmd)</button>
-          <button id="distReal" class="primary">Gerar script real (.cmd)</button>
+          <button id="distEnsaio" data-i18n="ds.dry">Generate dry run (.cmd)</button>
+          <button id="distReal" class="primary" data-i18n="ds.real">Generate real script (.cmd)</button>
         </span></div>
-      <p class="muted">Nada é movido por este app: ele só calcula o efeito em C: e D: e gera um script robocopy para você revisar e rodar. Destino vazio remove a linha.</p>
+      <p class="muted" data-i18n="ds.help">Nothing is moved by this app: it only computes the effect on C: and D: and generates a robocopy script for you to review and run. An empty destination removes the row.</p>
       <div id="distWarnings"></div>
       <table class="list" id="distTable"></table>
-      <h3>Adicionar</h3>
+      <h3 data-i18n="ds.add_title">Add</h3>
       <form id="distForm" class="inline">
-        <input id="distPath" placeholder="Origem (ex.: D:\Imagens)" size="40" required>
-        <input id="distTarget" placeholder="Destino (ex.: D:\Fotos)" size="40" required>
-        <input id="distNote" placeholder="Nota (opcional)" size="24">
-        <button class="primary">Adicionar</button>
+        <input id="distPath" data-i18n-placeholder="ds.src_ph" placeholder="Source (e.g. D:\Images)" size="40" required>
+        <input id="distTarget" data-i18n-placeholder="ds.dst_ph" placeholder="Destination (e.g. D:\Photos)" size="40" required>
+        <input id="distNote" data-i18n-placeholder="ds.note_ph" placeholder="Note (optional)" size="24">
+        <button class="primary" data-i18n="ds.add">Add</button>
       </form>
       <pre id="distScript" class="muted"></pre>
     </div>
@@ -141,6 +142,7 @@
 </main>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

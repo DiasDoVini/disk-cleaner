@@ -1,7 +1,7 @@
-"""Varredura de unidades para o banco SQLite.
+"""Drive scanner that fills the SQLite database.
 
-Cada unidade é percorrida numa thread própria; as linhas vão para uma fila
-consumida por uma única thread escritora (o SQLite aceita um escritor por vez).
+Each drive is walked in its own thread; rows go to a queue consumed by a single
+writer thread (SQLite accepts one writer at a time).
 """
 import os
 import queue
@@ -19,9 +19,9 @@ FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x40000
 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x400000
 CLOUD_MASK = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 
-FLAG_LINK = 1    # junction / symlink (não seguido)
-FLAG_CLOUD = 2   # arquivo só na nuvem (OneDrive): não ocupa disco
-FLAG_ERROR = 4   # pasta que não pôde ser lida
+FLAG_LINK = 1    # junction / symlink (not followed)
+FLAG_CLOUD = 2   # cloud-only file (OneDrive): takes no disk space
+FLAG_ERROR = 4   # folder that could not be read
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -75,23 +75,23 @@ def connect(db_path, cache_kb=200000):
     conn.execute(f"PRAGMA cache_size=-{int(cache_kb)}")
     conn.executescript(SCHEMA)
     cols = [r[1] for r in conn.execute("PRAGMA table_info(scans)")]
-    if "used_at_scan" not in cols:  # bancos criados antes desta coluna
+    if "used_at_scan" not in cols:  # databases created before this column existed
         conn.execute("ALTER TABLE scans ADD COLUMN used_at_scan INTEGER")
     return conn
 
 
 class ScanJob:
-    """Varre uma ou mais unidades em paralelo e grava no banco."""
+    """Scans one or more drives in parallel and writes to the database."""
 
     def __init__(self, db_path, drives):
         self.db_path = db_path
         self.drives = [d.upper().rstrip(':\\') for d in drives]
-        self.progress = {d: {"status": "aguardando", "files": 0, "dirs": 0, "bytes": 0,
+        self.progress = {d: {"status": "waiting", "files": 0, "dirs": 0, "bytes": 0,
                              "errors": 0, "current": "", "started": None, "finished": None}
                          for d in self.drives}
         self.rows = queue.Queue(maxsize=50)
         self.done = False
-        self.phase = "varrendo"
+        self.phase = "scanning"
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -99,7 +99,7 @@ class ScanJob:
     def _run(self):
         writer = threading.Thread(target=self._writer, daemon=True)
         writer.start()
-        threading.stack_size(64 * 1024 * 1024)  # recursão profunda em pastas aninhadas
+        threading.stack_size(64 * 1024 * 1024)  # deep recursion in nested folders
         workers = [threading.Thread(target=self._scan_drive, args=(d,), daemon=True) for d in self.drives]
         threading.stack_size(0)
         for w in workers:
@@ -110,7 +110,7 @@ class ScanJob:
         writer.join()
         self.done = True
 
-    # ---- escrita -----------------------------------------------------------
+    # ---- writing -----------------------------------------------------------
     def _writer(self):
         conn = connect(self.db_path)
         conn.execute("DROP INDEX IF EXISTS ix_parent")
@@ -134,17 +134,17 @@ class ScanJob:
             elif kind == "scan":
                 conn.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?,?,?,?,?,?)", payload)
             conn.commit()
-        self.phase = "indexando"
+        self.phase = "indexing"
         conn.executescript(INDEXES)
         conn.execute("ANALYZE")
         conn.commit()
         conn.close()
-        self.phase = "concluido"
+        self.phase = "done"
 
-    # ---- varredura ---------------------------------------------------------
+    # ---- scanning ---------------------------------------------------------
     def _scan_drive(self, drive):
         p = self.progress[drive]
-        p["status"] = "varrendo"
+        p["status"] = "scanning"
         p["started"] = time.time()
         base_id = (ord(drive) - 64) * 10_000_000_000
         counter = [base_id]
@@ -162,7 +162,7 @@ class ScanJob:
                 self.rows.put(("errors", errors[:]))
                 errors.clear()
 
-        prefix = "\\\\?\\"  # caminhos longos (> 260 caracteres)
+        prefix = "\\\\?\\"  # long paths (> 260 characters)
 
         def walk(path, my_id, depth):
             total = count = 0
@@ -224,7 +224,7 @@ class ScanJob:
         size, count, failed = walk(root, root_id, 0)
         batch.append((root_id, root, None, root, "", 1, size, count, mtime, drive, 0, None, FLAG_ERROR if failed else 0))
         flush(force=True)
-        p["status"] = "concluido"
+        p["status"] = "done"
         p["finished"] = time.time()
         p["current"] = ""
         try:
@@ -234,7 +234,7 @@ class ScanJob:
         self.rows.put(("scan", (drive, p["started"], p["finished"], p["files"], p["dirs"], p["bytes"], p["errors"], used)))
 
     def snapshot(self):
-        return {"phase": self.phase if not self.done else "concluido", "drives": self.progress}
+        return {"phase": self.phase if not self.done else "done", "drives": self.progress}
 
 
 if __name__ == "__main__":

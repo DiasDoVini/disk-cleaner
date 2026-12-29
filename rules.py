@@ -1,33 +1,35 @@
-"""Regras de sugestão: o que provavelmente pode ser excluído (ou mantido)."""
+"""Suggestion rules: what can probably be deleted (or should be kept).
+
+Titles, descriptions and notes are i18n keys; they are translated when served (see server.api_suggestions)."""
 import time
 
-SAFE, REVIEW, KEEP = "seguro", "revisar", "manter"
+SAFE, REVIEW, KEEP = "safe", "review", "protect"
 
-# (nome da pasta, marcador irmão/filho que confirma que é regenerável, tipo do marcador)
-#   tipo: "sibling" = arquivo/pasta ao lado; "sibling_ext" = arquivo com essa extensão ao lado;
-#         "child" = arquivo dentro; None = sempre
+# (folder name, sibling/child marker confirming it is regenerable, marker kind, note i18n key)
+#   kind: "sibling" = file/folder next to it; "sibling_ext" = file with that extension next to it;
+#         "child" = file inside it; None = always
 REGENERABLE_DIRS = [
-    ("node_modules", "package.json", "sibling", "Dependências npm — `npm install` recria"),
-    (".venv", "pyvenv.cfg", "child", "Ambiente virtual Python — recriável"),
-    ("venv", "pyvenv.cfg", "child", "Ambiente virtual Python — recriável"),
-    ("__pycache__", None, None, "Bytecode Python — recriado automaticamente"),
-    (".pytest_cache", None, None, "Cache do pytest"),
-    (".mypy_cache", None, None, "Cache do mypy"),
-    (".ruff_cache", None, None, "Cache do ruff"),
-    (".next", "package.json", "sibling", "Build do Next.js — recriado no build"),
-    (".nuxt", "package.json", "sibling", "Build do Nuxt — recriado no build"),
-    (".turbo", None, None, "Cache do Turborepo"),
-    (".parcel-cache", None, None, "Cache do Parcel"),
-    ("target", "Cargo.toml", "sibling", "Build do Rust/Cargo — recriado no build"),
-    ("bin", "csproj", "sibling_ext", "Saída de build .NET"),
-    ("obj", "csproj", "sibling_ext", "Arquivos intermediários .NET"),
-    ("Library", "ProjectSettings", "sibling", "Cache do Unity — reimportado ao abrir o projeto"),
-    ("Temp", "ProjectSettings", "sibling", "Temporários do Unity"),
-    ("Logs", "ProjectSettings", "sibling", "Logs do Unity"),
-    (".godot", "project.godot", "sibling", "Cache do Godot — reimportado ao abrir"),
-    (".gradle", None, None, "Cache do Gradle"),
-    (".pio", "platformio.ini", "sibling", "Build/toolchains do PlatformIO"),
-    ("dist", "package.json", "sibling", "Build de front-end (verifique se não é a única cópia publicada)"),
+    ("node_modules", "package.json", "sibling", "regen.node_modules"),
+    (".venv", "pyvenv.cfg", "child", "regen.venv"),
+    ("venv", "pyvenv.cfg", "child", "regen.venv"),
+    ("__pycache__", None, None, "regen.pycache"),
+    (".pytest_cache", None, None, "regen.pytest"),
+    (".mypy_cache", None, None, "regen.mypy"),
+    (".ruff_cache", None, None, "regen.ruff"),
+    (".next", "package.json", "sibling", "regen.next"),
+    (".nuxt", "package.json", "sibling", "regen.nuxt"),
+    (".turbo", None, None, "regen.turbo"),
+    (".parcel-cache", None, None, "regen.parcel"),
+    ("target", "Cargo.toml", "sibling", "regen.cargo"),
+    ("bin", "csproj", "sibling_ext", "regen.dotnet_bin"),
+    ("obj", "csproj", "sibling_ext", "regen.dotnet_obj"),
+    ("Library", "ProjectSettings", "sibling", "regen.unity_library"),
+    ("Temp", "ProjectSettings", "sibling", "regen.unity_temp"),
+    ("Logs", "ProjectSettings", "sibling", "regen.unity_logs"),
+    (".godot", "project.godot", "sibling", "regen.godot"),
+    (".gradle", None, None, "regen.gradle"),
+    (".pio", "platformio.ini", "sibling", "regen.pio"),
+    ("dist", "package.json", "sibling", "regen.dist"),
 ]
 
 CACHE_DIR_NAMES = ["Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "DawnGraphiteCache",
@@ -40,7 +42,7 @@ def _range(prefix):
 
 
 def _topmost(rows):
-    """Remove itens que estão dentro de outro item da lista."""
+    """Drop items that are inside another item of the list."""
     rows = sorted(rows, key=lambda r: r["path"].lower())
     out, last = [], None
     for r in rows:
@@ -81,17 +83,17 @@ def rule_regenerable(conn):
 
 def rule_trash(conn):
     return _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 1 AND depth = 1 "
-                       "AND name = '$RECYCLE.BIN' AND size > 0", note="Lixeira — esvazie pela Lixeira do Windows")
+                       "AND name = '$RECYCLE.BIN' AND size > 0", note="note.trash")
 
 
 def rule_temp(conn):
     items = _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 1 AND size > 0 AND "
                         "(path LIKE 'C:\\Users\\%\\AppData\\Local\\Temp' OR path = 'C:\\Windows\\Temp' "
                         " OR path = 'C:\\Windows\\SoftwareDistribution\\Download')",
-                  note="Pasta temporária do sistema")
+                  note="note.temp_dir")
     items += _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 0 AND category = 'temporario' "
                          "AND size >= 1048576 AND path NOT LIKE 'C:\\Windows\\%' AND name NOT IN ('pagefile.sys','swapfile.sys','hiberfil.sys')",
-                   note="Arquivo temporário/backup/dump")
+                   note="note.temp_file")
     return _topmost(items)
 
 
@@ -99,49 +101,48 @@ def rule_caches(conn):
     marks = ",".join("?" * len(CACHE_DIR_NAMES))
     items = _rows(conn, f"SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 1 AND size >= 10485760 "
                         f"AND name IN ({marks}) AND path LIKE '%\\AppData\\%'", CACHE_DIR_NAMES,
-                  note="Cache de aplicativo — recriado automaticamente")
+                  note="note.cache_app")
     items += _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 1 AND size > 0 AND ("
                          "path LIKE 'C:\\Users\\%\\AppData\\Local\\pip\\cache' OR path LIKE 'C:\\Users\\%\\.nuget\\packages' "
                          "OR path LIKE 'C:\\Users\\%\\AppData\\Local\\uv\\cache' OR path LIKE 'C:\\Users\\%\\AppData\\Local\\Unity\\cache' "
                          "OR path LIKE 'C:\\Users\\%\\AppData\\Local\\Yarn\\Cache' OR path LIKE 'C:\\Users\\%\\AppData\\Roaming\\npm-cache' "
                          "OR (depth = 1 AND name LIKE '%-cache'))",
-                   note="Cache de pacotes/ferramentas — baixado de novo quando necessário")
+                   note="note.cache_pkg")
     return _topmost(items)
 
 
 def rule_downloads(conn):
     return _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 0 AND size >= 5242880 "
                        "AND path LIKE 'C:\\Users\\%\\Downloads\\%' AND category IN ('instalador','compactado') "
-                       "ORDER BY size DESC", note="Instalador/arquivo baixado — normalmente já foi usado")
+                       "ORDER BY size DESC", note="note.downloads")
 
 
 def rule_windows_old(conn):
     return _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE path = 'C:\\Windows.old'",
-                 note="Instalação anterior do Windows. As sessões do Claude já foram copiadas para C:\\Users\\Vini\\Backup. "
-                      "Remova pela Limpeza de Disco (\"Instalações anteriores do Windows\").")
+                 note="note.windows_old")
 
 
 def rule_chkdsk(conn):
     items = _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 1 AND depth = 1 AND name LIKE 'found.%'",
-                  note="Fragmentos recuperados pelo chkdsk (arquivos .chk sem nome)")
+                  note="note.chkdsk_found")
     items += _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE depth = 1 AND is_dir = 1 AND name = 'msdownld.tmp'",
-                   note="Restos de download de instalador")
+                   note="note.msdownld")
     items += _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE depth = 1 AND is_dir = 0 AND name LIKE 'DumpStack.log%'",
-                   note="Log de despejo de memória")
+                   note="note.dumpstack")
     return items
 
 
 def rule_logs(conn):
     return _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 0 AND category = 'log' "
                        "AND size >= 5242880 AND path NOT LIKE 'C:\\Windows\\%' ORDER BY size DESC",
-                 note="Arquivo de log grande")
+                 note="note.log")
 
 
 def rule_games(conn):
     return _rows(conn, "SELECT d.path, d.size, d.file_count, d.mtime FROM entries d JOIN entries p ON p.id = d.parent_id "
                        "WHERE d.is_dir = 1 AND p.name = 'common' AND p.path LIKE '%\\steamapps\\common' AND d.size > 0 "
                        "ORDER BY d.size DESC",
-                 note="Jogo da Steam — pode ser reinstalado (mods e saves podem ficar dentro da pasta!)")
+                 note="note.game")
 
 
 def rule_duplicates(conn):
@@ -161,7 +162,8 @@ def rule_duplicates(conn):
         newest = copies[0][0]
         for path, mtime in copies[1:]:
             items.append({"path": path, "size": size, "count": 1, "mtime": mtime,
-                          "note": f"Mesmo nome e tamanho que {newest} ({len(copies)} cópias)"})
+                          "note": "note.duplicate",
+                          "note_args": {"newest": newest, "copies": len(copies)}})
     return items
 
 
@@ -170,11 +172,11 @@ def rule_big_old(conn):
     return _rows(conn, "SELECT path, size, file_count, mtime FROM entries WHERE is_dir = 0 AND size >= 1073741824 "
                        "AND mtime < ? AND path NOT LIKE 'C:\\Windows\\%' AND path NOT LIKE 'C:\\Program Files%' "
                        "AND path NOT LIKE '%\\steamapps\\%' AND name NOT IN ('pagefile.sys','swapfile.sys','hiberfil.sys') "
-                       "ORDER BY size DESC", (cutoff,), note="Arquivo grande sem alteração há mais de 1 ano")
+                       "ORDER BY size DESC", (cutoff,), note="note.big_old")
 
 
-D_DISPOSABLE = {"$RECYCLE.BIN", "System Volume Information", "SteamLibrary", "msdownld.tmp", "terravania-cache",
-                "terravania-unity-cache"}
+# Top-level folders on D: that are never worth keeping (system folders and leftovers).
+D_DISPOSABLE = {"$RECYCLE.BIN", "System Volume Information", "SteamLibrary", "msdownld.tmp"}
 
 
 def rule_d_keep(conn):
@@ -185,33 +187,28 @@ def rule_d_keep(conn):
         name = r["path"][3:]
         if name in D_DISPOSABLE or name.lower().startswith("found."):
             continue
-        r["note"] = "Pasta pessoal/de projeto no D: — será APAGADA na formatação se não for marcada como manter"
+        r["note"] = "note.d_keep"
         out.append(r)
     return out
 
 
+def _rule(rid, risk, fn):
+    return (rid, f"rule.{rid}.title", risk, fn, f"rule.{rid}.desc")
+
+
 RULES = [
-    ("d_keep", "D: — pastas que provavelmente você quer manter", KEEP, rule_d_keep,
-     "Pastas de primeiro nível do D: com conteúdo pessoal ou de projetos. Tudo que não for marcado como Manter "
-     "será perdido na formatação."),
-    ("regenerable", "Dependências e builds regeneráveis", SAFE, rule_regenerable,
-     "node_modules, .venv, bin/obj, Library do Unity, target do Rust… recriados pelas ferramentas."),
-    ("caches", "Caches de aplicativos e ferramentas", SAFE, rule_caches,
-     "Caches de navegador/Electron, pip, NuGet, Unity, shaders da GPU."),
-    ("temp", "Arquivos temporários", SAFE, rule_temp, "Pastas Temp e arquivos .tmp/.bak/.dmp."),
-    ("trash", "Lixeira", SAFE, rule_trash, "Conteúdo da Lixeira em cada unidade."),
-    ("chkdsk", "Restos do chkdsk e de instaladores", SAFE, rule_chkdsk,
-     "found.000 (fragmentos .chk), msdownld.tmp, DumpStack.log."),
-    ("windows_old", "Instalação anterior do Windows", REVIEW, rule_windows_old,
-     "C:\\Windows.old — o Windows apaga sozinho em ~10 dias."),
-    ("downloads", "Instaladores e compactados em Downloads", REVIEW, rule_downloads,
-     "Arquivos .exe/.msi/.zip/.iso baixados (≥ 5 MB)."),
-    ("games", "Jogos da Steam (reinstaláveis)", REVIEW, rule_games,
-     "Podem ser baixados de novo — confira mods e saves antes."),
-    ("duplicates", "Arquivos duplicados (≥ 20 MB)", REVIEW, rule_duplicates,
-     "Mesmo nome e tamanho em lugares diferentes; a cópia mais recente não aparece na lista."),
-    ("big_old", "Arquivos grandes e antigos (≥ 1 GB, > 1 ano)", REVIEW, rule_big_old, "Candidatos para revisar."),
-    ("logs", "Logs grandes (≥ 5 MB)", SAFE, rule_logs, "Arquivos .log."),
+    _rule("d_keep", KEEP, rule_d_keep),
+    _rule("regenerable", SAFE, rule_regenerable),
+    _rule("caches", SAFE, rule_caches),
+    _rule("temp", SAFE, rule_temp),
+    _rule("trash", SAFE, rule_trash),
+    _rule("chkdsk", SAFE, rule_chkdsk),
+    _rule("windows_old", REVIEW, rule_windows_old),
+    _rule("downloads", REVIEW, rule_downloads),
+    _rule("games", REVIEW, rule_games),
+    _rule("duplicates", REVIEW, rule_duplicates),
+    _rule("big_old", REVIEW, rule_big_old),
+    _rule("logs", SAFE, rule_logs),
 ]
 
 

@@ -1,10 +1,11 @@
-"""Planejamento de distribuição: para cada pasta de origem, a pasta de destino desejada.
+"""Distribution planning: for each source folder, the desired destination folder.
 
-Nada é movido por este módulo. Ele só calcula o efeito sobre C: e D: (preview) e gera
-um script robocopy para o usuário revisar e executar.
+Nothing is moved by this module. It only computes the effect on C: and D: (preview) and
+generates a robocopy script for the user to review and run.
 """
-import os
 import time
+
+from i18n import t
 
 SEP = "\\"
 
@@ -31,7 +32,7 @@ def list_destinations(conn):
 
 
 def set_destinations(conn, items):
-    """items: [{path, target, note}]; target vazio remove o destino da pasta."""
+    """items: [{path, target, note}]; an empty target removes the folder's destination."""
     now = time.time()
     n = 0
     for it in items:
@@ -57,14 +58,14 @@ def _size_of(conn, path):
 
 
 def preview(conn, drives, margin_bytes):
-    """drives: {'C': {'total','used','free'}, 'D': {...}} (estado atual do disco)."""
+    """drives: {'C': {'total','used','free'}, 'D': {...}} (current disk state)."""
     dests = list_destinations(conn)
     items, warnings = [], []
     for d in dests:
         r = _size_of(conn, d["path"])
         items.append({**d, "gross": r[0] if r else 0, "count": r[1] if r else 0, "found": bool(r),
                       "src_drive": drive_of(d["path"]), "dst_drive": drive_of(d["target"])})
-    # tamanho líquido: desconta sub-itens que têm destino próprio (nearest ancestor)
+    # net size: subtract sub-items that have their own destination (nearest ancestor)
     for it in items:
         it["net"] = it["gross"]
     for it in items:
@@ -77,14 +78,14 @@ def preview(conn, drives, margin_bytes):
     seen_targets = {}
     for it in items:
         if not it["found"]:
-            warnings.append({"path": it["path"], "msg": "origem não encontrada na varredura (re-varra ou corrija o caminho)"})
+            warnings.append({"path": it["path"], "msg": t("warn.src_missing")})
         if it["path"].lower() == it["target"].lower():
             continue
         if is_under(it["target"], it["path"]):
-            warnings.append({"path": it["path"], "msg": "destino está dentro da própria origem"})
+            warnings.append({"path": it["path"], "msg": t("warn.dst_inside")})
         key = it["target"].lower()
         if key in seen_targets:
-            warnings.append({"path": it["path"], "msg": f"mesmo destino de {seen_targets[key]} (as pastas serão mescladas)"})
+            warnings.append({"path": it["path"], "msg": t("warn.same_dest", other=seen_targets[key])})
         seen_targets[key] = it["path"]
         cross = it["src_drive"] != it["dst_drive"]
         it["cross_drive"] = cross
@@ -97,9 +98,9 @@ def preview(conn, drives, margin_bytes):
     status = {}
     for k, a in after.items():
         if a["free"] < 0:
-            status[k] = "estoura"
+            status[k] = "over"
         elif a["free"] < margin_bytes:
-            status[k] = "apertado"
+            status[k] = "tight"
         else:
             status[k] = "ok"
     return {"items": items, "warnings": warnings, "before": drives, "after": after, "status": status,
@@ -107,17 +108,17 @@ def preview(conn, drives, margin_bytes):
 
 
 def robocopy_script(dests, run=False):
-    """Script .cmd. Por padrão é ensaio (/L: lista sem copiar). Mais profundo primeiro."""
+    """A .cmd script. Dry run by default (/L: lists without copying). Deepest folders first."""
     lines = ["@echo off", "chcp 65001 >nul",
-             "rem Gerado pelo Disk Cleaner. " + ("EXECUÇÃO REAL (move e apaga a origem)." if run else "ENSAIO: nada é copiado (/L)."),
-             "rem Feche os programas que usam essas pastas antes de executar a versão real.", ""]
+             "rem " + (t("script.header_real") if run else t("script.header_dry")),
+             "rem " + t("script.close_programs"), ""]
     flags = "/E /COPY:DAT /DCOPY:DAT /XJ /R:1 /W:1 /NP /TEE"
     flags += " /MOVE" if run else " /L"
     for d in sorted(dests, key=lambda x: len(x["path"]), reverse=True):
         if d["path"].lower() == d["target"].lower():
             continue
         lines.append(f'robocopy "{d["path"]}" "{d["target"]}" {flags}')
-        lines.append("if errorlevel 8 (echo FALHA em " + d["path"] + " & pause)")
-    lines.append("echo Concluido.")
+        lines.append("if errorlevel 8 (echo " + t("script.fail", path=d["path"]) + " & pause)")
+    lines.append("echo " + t("script.done"))
     lines.append("pause")
     return "\r\n".join(lines) + "\r\n"

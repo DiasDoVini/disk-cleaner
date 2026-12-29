@@ -1,6 +1,6 @@
-"""Disk Cleaner — servidor local (somente biblioteca padrão).
+"""Disk Cleaner — local server (Python standard library only).
 
-Uso:  py server.py   →  http://127.0.0.1:4567
+Usage:  py server.py   →  http://127.0.0.1:4567
 """
 import json
 import mimetypes
@@ -17,13 +17,15 @@ from urllib.parse import parse_qs, urlparse
 
 import distribution
 import rules
-from categories import COMPRESSION_RATIO, LABELS
+from categories import COMPRESSION_RATIO, label as category_label
+from i18n import set_lang, t
+from security import check_request
 from scanner import FLAG_CLOUD, ScanJob, connect
 
 sys.setrecursionlimit(100000)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, "data")
+DATA = os.environ.get("DISK_CLEANER_DATA") or os.path.join(HERE, "data")
 STATIC = os.path.join(HERE, "static")
 DB_PATH = os.path.join(DATA, "scan.db")
 PORT = int(os.environ.get("PORT", "4567"))
@@ -32,8 +34,8 @@ os.makedirs(DATA, exist_ok=True)
 state = {"job": None, "suggestions": None, "suggestions_at": 0, "lock": threading.Lock()}
 _local = threading.local()
 
-# O servidor cria uma thread por requisição: as conexões vêm de um pool fixo e são
-# devolvidas no fim de cada requisição (o Python pode ser 32 bits, com ~2 GB de memória).
+# The server creates one thread per request: connections come from a fixed pool and are
+# returned at the end of each request (Python may be 32-bit, with ~2 GB of memory).
 POOL_SIZE = 4
 _pool = queue.Queue()
 connect(DB_PATH).close()
@@ -42,7 +44,7 @@ for _ in range(POOL_SIZE):
 
 
 class using_db:
-    """Empresta uma conexão do pool para a thread atual (reentrante)."""
+    """Borrows a pool connection for the current thread (re-entrant)."""
 
     def __enter__(self):
         self.owner = getattr(_local, "conn", None) is None
@@ -59,17 +61,17 @@ class using_db:
 def db():
     conn = getattr(_local, "conn", None)
     if conn is None:
-        raise RuntimeError("db() fora de using_db()")
+        raise RuntimeError(t("err.db_outside"))
     return conn
 
 
-# ---------------------------------------------------------------- marcações
+# ---------------------------------------------------------------- marks
 def load_marks():
     return {p: m for p, m in db().execute("SELECT path, mark FROM marks")}
 
 
 def effective_mark(path, marks):
-    """Marca da própria entrada ou do ancestral mais próximo."""
+    """Mark of the entry itself or of its nearest marked ancestor."""
     p = path
     while True:
         m = marks.get(p)
@@ -100,7 +102,7 @@ def set_marks(paths, mark):
     save_marks_backup()
 
 
-# ---------------------------------------------------------------- consultas
+# ---------------------------------------------------------------- queries
 def row_dict(r, marks):
     (id_, path, name, ext, is_dir, size, count, mtime, drive, category, flags) = r
     mark, mark_from = effective_mark(path, marks)
@@ -131,14 +133,14 @@ def drives_info():
 
 
 def warm_caches():
-    """Pré-calcula categorias e sugestões (consultas lentas sobre milhões de linhas)."""
+    """Precomputes categories and suggestions (slow queries over millions of rows)."""
     try:
         with using_db():
             for key in ("", "C", "D"):
                 api_categories({"drive": key})
             api_suggestions({})
     except sqlite3.Error:
-        pass  # banco ainda vazio
+        pass  # database still empty
 
 
 def api_status(_q):
@@ -159,7 +161,7 @@ def api_children(q):
         path = q.get("path", "C:\\")
         node = conn.execute(f"SELECT {COLS}, parent_id FROM entries WHERE path = ? ORDER BY depth LIMIT 1", (path,)).fetchone()
     if not node:
-        return {"error": "não encontrado (faça a varredura primeiro)"}
+        return {"error": t("err.not_found")}
     limit = int(q.get("limit", 500))
     kids = conn.execute(f"SELECT {COLS} FROM entries WHERE parent_id = ? ORDER BY size DESC LIMIT ?",
                         (node[0], limit)).fetchall()
@@ -230,7 +232,7 @@ def api_files(q):
     rows = conn.execute(f"SELECT {COLS} FROM entries{sql_where} ORDER BY {sort} {order} LIMIT ? OFFSET ?",
                         args + [limit, offset]).fetchall()
     items = [row_dict(r, marks) for r in rows]
-    if mark_filter in ("keep", "delete"):  # descarta itens cuja marca efetiva foi sobrescrita por uma mais específica
+    if mark_filter in ("keep", "delete"):  # drop items whose effective mark was overridden by a more specific one
         items = [i for i in items if i["mark"] == mark_filter]
     elif mark_filter == "none":
         items = [i for i in items if not i["mark"]]
@@ -242,13 +244,15 @@ def api_categories(q):
     cache = state.setdefault("categories", {})
     if key not in cache:
         cache[key] = _categories(key)
-    return cache[key]
+    data = cache[key]
+    return {"categories": [{**c, "label": category_label(c["category"])} for c in data["categories"]],
+            "extensions": data["extensions"]}
 
 
 def _categories(drive):
     conn = db()
     cond, args = ("WHERE is_dir = 0 AND drive = ?", [drive]) if drive else ("WHERE is_dir = 0", [])
-    cats = [{"category": c, "label": LABELS.get(c, c), "size": s, "count": n} for c, s, n in conn.execute(
+    cats = [{"category": c, "size": s, "count": n} for c, s, n in conn.execute(
         f"SELECT category, SUM(size), COUNT(*) FROM entries {cond} GROUP BY category ORDER BY 2 DESC", args)]
     exts = [{"ext": e, "size": s, "count": n} for e, s, n in conn.execute(
         f"SELECT ext, SUM(size), COUNT(*) FROM entries {cond} GROUP BY ext ORDER BY 2 DESC LIMIT 40", args)]
@@ -268,13 +272,25 @@ def api_suggestions(q):
                 for it in s["items"][: int(q.get("limit", 1000))]:
                     m, src = effective_mark(it["path"], marks)
                     e = db().execute("SELECT id, is_dir FROM entries WHERE path = ?", (it["path"],)).fetchone()
-                    items.append({**it, "id": e and e[0], "is_dir": bool(e and e[1]), "mark": m,
-                                  "mark_inherited": bool(m and src != it["path"])})
-                return {**{k: v for k, v in s.items() if k != "items"}, "items": items, "count": len(s["items"])}
-        return {"error": "regra desconhecida"}
+                    items.append({**{k: v for k, v in it.items() if k != "note_args"},
+                                  "note": _translate_note(it), "id": e and e[0], "is_dir": bool(e and e[1]),
+                                  "mark": m, "mark_inherited": bool(m and src != it["path"])})
+                return {**_rule_header(s), "items": items, "count": len(s["items"])}
+        return {"error": t("err.unknown_rule")}
     return {"computed_at": state["suggestions_at"],
-            "rules": [{**{k: v for k, v in s.items() if k != "items"}, "count": len(s["items"])}
-                      for s in state["suggestions"]]}
+            "rules": [{**_rule_header(s), "count": len(s["items"])} for s in state["suggestions"]]}
+
+
+def _rule_header(rule):
+    """Rule data without its items; title/description are i18n keys in the cache, translated here."""
+    head = {k: v for k, v in rule.items() if k != "items"}
+    head["title"], head["description"] = t(rule["title"]), t(rule["description"])
+    return head
+
+
+def _translate_note(item):
+    note = item.get("note")
+    return t(note, **item.get("note_args", {})) if note else note
 
 
 def api_marks(_q):
@@ -298,13 +314,13 @@ SYSTEM_ROOT_ITEMS = {"pagefile.sys", "swapfile.sys", "hiberfil.sys", "System Vol
 
 
 def build_plan(drive="D"):
-    """Plano de migração: o que será mantido (compactado para C:) e o que será perdido."""
+    """Migration plan: what will be kept (compressed onto C:) and what will be lost."""
     conn = db()
     marks = load_marks()
     prefix = drive + ":\\"
     keeps = sorted(p for p, m in marks.items() if m == "keep" and p.startswith(prefix))
     top_keeps = []
-    for p in keeps:  # só os mais externos
+    for p in keeps:  # outermost only
         if not any(p.lower().startswith(k.lower().rstrip("\\") + "\\") for k in top_keeps):
             top_keeps.append(p)
     items, total, est = [], 0, 0
@@ -316,7 +332,7 @@ def build_plan(drive="D"):
         size, count, is_dir = e
         cats = subtree_by_category(conn, p, is_dir)
         excluded = []
-        if is_dir:  # pastas marcadas como excluir dentro de uma pasta mantida
+        if is_dir:  # folders marked delete inside a kept folder
             for q_, m in marks.items():
                 if m == "delete" and q_.lower().startswith(p.lower().rstrip("\\") + "\\") and effective_mark(q_, marks)[1] == q_:
                     r = conn.execute("SELECT size, file_count, is_dir FROM entries WHERE path = ?", (q_,)).fetchone()
@@ -331,7 +347,7 @@ def build_plan(drive="D"):
                       "estimate": int(estimate), "categories": cats})
         total += size
         est += estimate
-    # o que NÃO está coberto por "manter" (será perdido)
+    # what is NOT covered by "keep" (will be lost)
     lost = []
     keeps_low = [k.lower() for k in keeps]
 
@@ -344,7 +360,7 @@ def build_plan(drive="D"):
             inside = d["path"].lower().rstrip("\\") + "\\"
             if any(k.startswith(inside) for k in keeps_low):
                 if level < 4 and d["is_dir"]:
-                    visit(d["id"], level + 1)  # parcialmente mantido: detalha os filhos
+                    visit(d["id"], level + 1)  # partially kept: expand the children
                 continue
             lost.append(d)
 
@@ -367,19 +383,19 @@ def api_plan(q):
 
 def api_export(_q):
     plan = build_plan("D")
-    out = os.path.join(DATA, "plano-D.json")
+    out = os.path.join(DATA, "plan-D.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"generated": time.strftime("%Y-%m-%d %H:%M:%S"), **plan}, f, ensure_ascii=False, indent=1)
     deletes = [{"path": p, "mark": m} for p, m in load_marks().items() if m == "delete"]
-    with open(os.path.join(DATA, "excluir.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(DATA, "delete-list.json"), "w", encoding="utf-8") as f:
         json.dump(deletes, f, ensure_ascii=False, indent=1)
-    return {"ok": True, "file": out, "deletes_file": os.path.join(DATA, "excluir.json")}
+    return {"ok": True, "file": out, "deletes_file": os.path.join(DATA, "delete-list.json")}
 
 
 def api_scan(body):
     job = state["job"]
     if job and not job.done:
-        return {"error": "já existe uma varredura em andamento"}
+        return {"error": t("err.scan_running")}
     drives = body.get("drives") or ["C", "D"]
     state["job"] = ScanJob(DB_PATH, drives)
     state["suggestions"] = None
@@ -392,7 +408,7 @@ def api_set_marks(body):
     paths = body.get("paths") or []
     mark = body.get("mark")
     if mark not in ("keep", "delete", None):
-        return {"error": "marca inválida"}
+        return {"error": t("err.invalid_mark")}
     set_marks(paths, mark)
     return {"ok": True, "count": len(paths)}
 
@@ -402,7 +418,7 @@ def api_reveal(body):
     if os.path.exists(path):
         subprocess.Popen(["explorer", "/select,", path])
         return {"ok": True}
-    return {"error": "caminho não existe"}
+    return {"error": t("err.path_missing")}
 
 
 def api_destinations(_q):
@@ -423,7 +439,7 @@ def api_preview_distribution(q):
 def api_distribution_script(body):
     run = bool(body.get("run"))
     script = distribution.robocopy_script(distribution.list_destinations(db()), run)
-    name = "distribuicao-real.cmd" if run else "distribuicao-ensaio.cmd"
+    name = "distribution-real.cmd" if run else "distribution-dry-run.cmd"
     path = os.path.join(DATA, name)
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(script)
@@ -449,20 +465,30 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _guard(self):
+        """Reject unexpected Host/Origin headers (DNS rebinding, cross-site requests, missing Origin on POST)."""
+        ok, reason = check_request(self.command, self.headers, self.server.server_address[1])
+        if not ok:
+            self.send_error(403, reason)
+        return ok
+
     def _safe(self, fn, arg):
+        set_lang(self.headers.get("X-Lang"))
         try:
             with using_db():
                 result = fn(arg)
-        except Exception as e:  # noqa: BLE001 — o erro vai para a interface
+        except Exception as e:  # noqa: BLE001 — the error is shown in the UI
             result, code = {"error": f"{type(e).__name__}: {e}"}, 500
         else:
             code = 200
         try:
             self._json(result, code)
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
-            pass  # a página foi fechada/recarregada antes da resposta
+            pass  # the page was closed/reloaded before the response
 
     def do_GET(self):
+        if not self._guard():
+            return
         u = urlparse(self.path)
         if u.path in GET_ROUTES:
             q = {k: v[-1] for k, v in parse_qs(u.query).items()}
@@ -482,25 +508,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        # only accept requests coming from the app's own page (stops other sites from driving the API)
+        if not self._guard():
+            return
         u = urlparse(self.path)
         if u.path not in POST_ROUTES:
             self.send_error(404)
-            return
-        # só aceita requisições da própria página (evita que outro site acione a API)
-        origin = self.headers.get("Origin")
-        if origin and origin not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
-            self.send_error(403)
             return
         length = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError as e:
-            return self._json({"error": f"JSON inválido: {e}"}, 400)
+            set_lang(self.headers.get("X-Lang"))
+            return self._json({"error": t("err.invalid_json", detail=e)}, 400)
         self._safe(POST_ROUTES[u.path], body)
 
 
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Disk Cleaner em http://127.0.0.1:{PORT}")
+    print(t("console.listening", port=PORT))
     threading.Thread(target=warm_caches, daemon=True).start()
     srv.serve_forever()

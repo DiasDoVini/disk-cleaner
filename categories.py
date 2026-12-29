@@ -1,4 +1,8 @@
-"""Classificação de arquivos por extensão."""
+"""File classification by extension.
+
+Category keys are internal identifiers (stored in the scan database); the display names live in i18n.py."""
+
+import i18n
 
 CATEGORIES = {
     "video": "mp4 mkv avi mov wmv flv webm m4v mpg mpeg m2ts mts vob 3gp",
@@ -24,20 +28,18 @@ for _cat, _exts in CATEGORIES.items():
     for _e in _exts.split():
         _BY_EXT[_e.lower()] = _cat
 
-LABELS = {
-    "video": "Vídeo", "audio": "Áudio", "imagem": "Imagem", "documento": "Documento",
-    "compactado": "Compactado", "instalador": "Instalador/Executável", "codigo": "Código/Config",
-    "modelo3d": "Modelo 3D", "modelo_ia": "Modelo de IA", "jogo": "Arquivo de jogo",
-    "sistema": "Sistema/Biblioteca", "temporario": "Temporário", "log": "Log", "outros": "Outros",
-}
-
-# Quanto cada categoria encolhe num pacote compactado (tamanho final / original).
-# Categorias com razão 1.0 são só armazenadas (já são comprimidas ou comprimir não compensa o tempo).
+# How much each category shrinks in a compressed package (final size / original size).
+# Categories with ratio 1.0 are just stored (already compressed, or not worth the time).
 COMPRESSION_RATIO = {
     "video": 1.0, "audio": 1.0, "imagem": 1.0, "compactado": 1.0, "modelo_ia": 1.0, "instalador": 1.0,
     "jogo": 1.0, "outros": 1.0,
     "documento": 0.6, "codigo": 0.25, "modelo3d": 0.6, "sistema": 0.5, "temporario": 0.5, "log": 0.15,
 }
+
+
+def label(category, lang=None):
+    key = "cat." + category
+    return i18n.t(key, lang) if i18n.has(key) else category
 
 
 def category_of(ext, name=""):
